@@ -367,8 +367,8 @@ func (r *Runner) Merge(run *Run) {
 	}
 	// an approved tier hold (the owner's answer or merge command) follows a head that only merged the base in (T-2283):
 	// a refresh makes a new head every time main moves, and the same change is not asked about twice
-	// a head without a verdict is judged first: an approval there could be overruled, but not given again
-	if run.TierApproved != "" && pr.State == "OPEN" && !in.TierApproved && in.LaneVerdict != "" {
+	// only a head the judge passed takes it: one without a verdict is judged first, and a rejected one stays rejected
+	if run.TierApproved != "" && pr.State == "OPEN" && !in.TierApproved && in.LaneVerdict == "pass" {
 		ok, err := r.mainMergeOnly(run, run.TierApproved, in.Head)
 		const compareWait = "cannot compare the head with the approved one: "
 		if err != nil && !strings.HasPrefix(prev, compareWait) { // a passing git failure: compare once more
@@ -851,6 +851,17 @@ func (p givenApproval) kind() string {
 	return holdKind(p.Hold)
 }
 
+// rank is the order in which withdrawn approvals are asked for again: judge, then tier or command, then limits.
+func (p givenApproval) rank() int {
+	switch p.kind() {
+	case judgeKind:
+		return 0
+	case "limits":
+		return 2
+	}
+	return 1
+}
+
 // renews reports whether p is of no account once q is given: q approves the same kind of hold, or it is a merge command
 // of the owner, who settles every hold, or one of the boss, which settles only the tier.
 func (q givenApproval) renews(p givenApproval) bool {
@@ -898,7 +909,8 @@ func holdKind(hold string) string {
 // findOverrule looks for an answer that takes back one of the approvals: to another question of the task, answered at
 // the time of the newest approval that renews it or later, by someone who may approve the hold, and not approving it.
 // Times are compared, not question numbers, and an answer time that cannot be read counts as later. A judge HOLD comes
-// first: its pass must be taken back, and the other holds are found again once it is approved.
+// first: its pass must be taken back, and the other holds are found again once it is approved. Hard limits come last, as
+// in Merge, so a new approval of one hold is not retired while the next one is asked about.
 func findOverrule(task string, answered []Ask, approvals []givenApproval) *overrule {
 	own := map[int64]bool{}
 	for _, p := range approvals {
@@ -912,8 +924,10 @@ func findOverrule(task string, answered []Ask, approvals []givenApproval) *overr
 			continue // overruledApproval reports it
 		}
 		hold := &Run{MergeHold: p.Hold}
-		if found != nil && p.kind() != judgeKind && (found.approval.kind() == judgeKind || !p.At.After(found.approval.At)) {
-			continue
+		if found != nil {
+			if a, b := p.rank(), found.approval.rank(); a > b || (a == b && a != 0 && !p.At.After(found.approval.At)) {
+				continue
+			}
 		}
 		var newest time.Time
 		for _, q := range approvals {
@@ -1150,16 +1164,24 @@ func (r *Runner) holdOverruled(run *Run, head string, o *overrule) {
 		hold = "the merge was approved by command, " + hold
 	}
 	// the pass of an approved judge HOLD came from the approval alone: the head is not passed any more. A tier or limit
-	// hold keeps the verdict it was held with, which approveHeld needs to take a new approval of it.
+	// hold keeps the verdict it was held with, which approveHeld needs to take a new approval of it, and so does a merge
+	// command without a question, which only a head the judge passed can have.
 	v, judged, err := r.Store.LaneVerdict(run.Task, head)
-	if err == nil && v == "pass" && !o.marked && holdKind(o.approval.Hold) == judgeKind {
+	if err == nil && v == "pass" && !o.marked && o.approval.kind() == judgeKind {
 		err = r.Store.Verdict(run.Task, run.PRURL, head, "fail", overruledBy+strings.TrimPrefix(o.note(), "; held again: "), "hivemill")
 	}
 	if err != nil {
 		wait(err)
 		return
 	}
-	run.TierApproved, run.TierApproval, run.JudgeApproval = "", nil, nil
+	// limits are withdrawn last (findOverrule), so a tier approval beside them is in force and is not asked for again
+	tierStands := func(p givenApproval) bool {
+		return o.approval.kind() == "limits" && p.Bad == "" && (p.kind() == "tier" || p.kind() == "command")
+	}
+	if !slices.ContainsFunc(o.all, tierStands) {
+		run.TierApproved, run.TierApproval = "", nil
+	}
+	run.JudgeApproval = nil
 	run.Car, run.Rode, run.Unattended = nil, false, false
 	// no approval can be taken at a head without a verdict: it goes to the judge first (Decide), which asks again if needed
 	rejudge := !judged && run.State != Held
@@ -1173,7 +1195,7 @@ func (r *Runner) holdOverruled(run *Run, head string, o *overrule) {
 		r.hold(run, hold)
 	}
 	for _, p := range o.all {
-		if p.Ask == 0 {
+		if p.Ask == 0 || tierStands(p) {
 			continue
 		}
 		if _, err := s.db.Exec(`UPDATE hm_asks SET ref='superseded:' || id || ':' || ref WHERE id=? AND ref=? AND ref NOT LIKE 'superseded:%' AND status<>'open'`, p.Ask, p.Ref); err != nil {

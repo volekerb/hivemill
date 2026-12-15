@@ -723,6 +723,80 @@ func TestApprovalRecords(t *testing.T) {
 		c.approveAgain(t, "owner")
 	})
 
+	t.Run("a tier approval and a newer head the judge rejected", func(t *testing.T) {
+		t.Parallel()
+		c := tierHold(t)
+		c.merging(t)
+		c.other(t, c.run.Task, "owner", no, 10)
+		head := c.mainMerged(t)
+		c.prHead(t, head)
+		if err := c.s.Verdict(c.run.Task, c.run.PRURL, head, "fail", "HOLD", "judge"); err != nil {
+			t.Fatal(err)
+		}
+		c.run.Head = head
+		c.r.Merge(c.run)
+		if len(c.merges) != 0 || c.run.TierApproved == head || tierHoldReason(baseHold(c.run.MergeHold)) {
+			t.Fatalf("state %s, hold %q, merges %d, tier approved at %q: want the head rejected", c.run.State, c.run.MergeHold, len(c.merges), c.run.TierApproved)
+		}
+		c.wantVerdict(t, "fail")
+	})
+
+	t.Run("a withdrawn merge command keeps the judge's pass", func(t *testing.T) {
+		t.Parallel()
+		c := tierHold(t)
+		c.run.State, c.run.TierApproved = Merging, c.run.Head
+		c.run.TierApproval = &HeldApproval{Head: c.run.Head, Hold: refreshLimitHold + ": 3", At: ago(20), By: "owner"}
+		c.other(t, c.run.Task, "owner", no, 10)
+		c.pass(t)
+		if c.run.State != Held || len(c.merges) != 0 {
+			t.Fatalf("state %s, hold %q, merges %d", c.run.State, c.run.MergeHold, len(c.merges))
+		}
+		c.wantVerdict(t, "pass")
+	})
+
+	// each withdrawn approval is asked for once, not limits, tier and limits again
+	t.Run("a tier hold and a hard limit, both withdrawn", func(t *testing.T) {
+		t.Parallel()
+		c := limitHold(t)
+		if err := c.s.SetCfg("t3_auto_merge", "off"); err != nil {
+			t.Fatal(err)
+		}
+		settle := func(done func() bool) (answers int) {
+			for range 12 {
+				if done() {
+					return answers
+				}
+				if open, _ := c.s.Asks("open"); len(open) > 0 {
+					answers++
+					if err := c.s.CloseAsk(openAsk(t, c.s).ID, "answered", "approved", "owner"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				c.pass(t)
+			}
+			t.Fatalf("not settled after %d answers: state %s, hold %q", answers, c.run.State, c.run.MergeHold)
+			return
+		}
+		settle(func() bool {
+			return c.run.State == Merging && c.run.TierApproved == c.run.Head && c.run.HeldApproval != nil
+		})
+		given, err := c.s.AnsweredAsks(c.run.Task)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, a := range given {
+			c.stamp(t, a.ID, 20)
+		}
+		c.other(t, c.run.Task, "owner", no, 10)
+		c.pass(t)
+		if c.run.State != Held || len(c.merges) != 0 || !tierHoldReason(baseHold(c.run.MergeHold)) {
+			t.Fatalf("state %s, hold %q, merges %d, want the tier hold first", c.run.State, c.run.MergeHold, len(c.merges))
+		}
+		if n := settle(func() bool { return c.run.State == Merged }); n != 2 || len(c.merges) != 1 {
+			t.Fatalf("%d new approvals and %d merges, want 2 and 1", n, len(c.merges))
+		}
+	})
+
 	t.Run("no merge when the check cannot run", func(t *testing.T) {
 		t.Parallel()
 		c := judgeHold(t, "owner")
