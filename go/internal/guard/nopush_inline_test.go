@@ -202,6 +202,24 @@ func TestInlineGhAPIMethodSameCall(t *testing.T) {
 		pyInline(`import os; os.system("gh -f a=b -X PATCH api x")`),
 		pyInline(`import os; os.system("gh -f a=b api x")`),
 		pyInline(`import subprocess as s; s.run(["gh","-X","POST","api","x"])`),
+		pyInline(`import os; os.system("gh -H \"Accept: a/b\" -X POST api x")`),
+		pyInline(`import os; os.system("gh --jq \"\" -X POST api x")`),
+		pyInline(`import subprocess as s; s.run(["gh"] + ["-X","POST","api","x"])`),
+		pyInline(`import os; os.system("gh" + " -X POST api x")`),
+		pyInline("import os; os.system(\"gh \\\\\\n -X POST api x\")"),
+		// gh inside shell quotes, quote operators, blocks, joined literals and callbacks
+		pyInline(`import os; os.system("bash -c \"gh api x -f a=b\"; curl -X GET http://h")`),
+		pyInline("import os; os.system(\"a=`gh api x -f a=b`; curl -X GET http://h\")"),
+		pyInline(`import os; os.system("\"gh\" api x -f a=b; curl -X GET http://h")`),
+		pyInline(`import os; os.system("gh" + " api x -f a=b; echo -X GET")`),
+		`perl -e 'if (1) { system "gh","api","x","-f","a=b" or print "-X GET"; }'`,
+		`perl -e 'system q{gh api x -f a=b} and print "-X GET"'`,
+		`node -e 'require("child_process").execFile("gh",["api","x","-f","a=b"],()=>{console.log("-X GET")})'`,
+		// comments: not a word of the call, and their quotes open nothing
+		pyInline("import subprocess as s\ns.run([\"gh\",\"api\",\"x\",\"-f\",\"a=b\", # not -X GET\n])"),
+		pyInline("# one ` here\nimport os\nos.system(\"gh api x -f a=b\"); print(\"-X GET\")"),
+		"python3 - <<'E'\nimport subprocess as s\ns.run([\"gh\",\"api\",\"x\", # don't\n\"-f\",\"a=b\"]); print(\"-X GET\")\nE",
+		pyInline(`import os; os.system("gh api repos/o/gh/x -f a=b; echo -X GET")`), // a gh word in the endpoint
 		// refused before T-0994 and still refused: the method is after the endpoint or in later code
 		pyInline(`import os; os.system("gh api x -f a=b -X POST")`),
 		pyInline(`import os; os.system("gh api -X GET y; gh api x -f a=b")`),
@@ -222,7 +240,18 @@ func TestInlineGhAPIMethodSameCall(t *testing.T) {
 		pyInline("import subprocess as s\ns.run([\"gh\", \"api\", \"x\",\n  \"-f\", \"a=b;c)\",\n  \"-X\", \"GET\"])"),
 		pyInline("import subprocess as s\ns.run([gh, \"api\", \"x\",\n  \"-f\", \"a=b\",\n  \"-X\", \"GET\"])"),
 		pyInline(`import subprocess as s; s.run(["gh","api","x","-f","a=b"] + ["-X","GET"])`),
+		pyInline("c = [\"gh\", \"api\", \"x\",\n  \"-f\", \"a=b\",  # the query; text\n  \"-X\", \"GET\"]"),
 		`perl -e 'system(q(gh api x -f a=b -X GET))'`,
+		`perl -e 'system q{gh api x -f a=b -X GET}'`,
+		pyInline(`import os; os.system("gh api repos/o/gh/x -f a=b -X GET; gh pr view 1")`),
+		pyInline(`import os; os.system("gh api x -f a=" + d["k"] + " -X GET")`),
+		pyInline(`import os; os.system("gh api x -f a=" + f("v; w") + " -X GET")`),
+		pyInline(`import os; os.system("v=\"$(gh api x -f \"a=b;c\" -X GET)\"")`),
+		pyInline(`import os; os.system("bash -c \"gh api x -f a=b -X GET\"")`),
+		pyInline(`import os; os.system("gh -R o/r pr view 1 --jq \"api -X POST\"")`),
+		`ruby -e 'system("gh api x -f #{kv} -X GET")'`,
+		"node -e 'run(`gh api x -f a=${v || 1} -X GET`)'",
+		`node -e 'require("child_process").execFile("gh",["api","x","-f","a=b"].concat(["-X","GET"]),()=>{})'`,
 		`node -e 'require("child_process").execFileSync("gh", ["api","x","-f","a=b","-X","GET"])'`,
 	}
 	for _, role := range []string{"qa", "reviewer", "pm"} {

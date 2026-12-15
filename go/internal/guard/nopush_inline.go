@@ -271,19 +271,28 @@ func bodyFlagIn(s string) bool {
 	return false
 }
 
-// ghAPICall reports whether api is the subcommand of the gh call c, with any flags before it. Like gh, it reads the
-// word after `-x` or `--long` as the value of that flag.
+// ghSubcommands are the gh commands that end the search for `api` in ghAPICall.
+var ghSubcommands = map[string]bool{
+	"alias": true, "attestation": true, "auth": true, "browse": true, "cache": true, "codespace": true, "config": true,
+	"extension": true, "gist": true, "gpg-key": true, "issue": true, "label": true, "org": true, "pr": true,
+	"project": true, "release": true, "repo": true, "ruleset": true, "run": true, "search": true, "secret": true,
+	"ssh-key": true, "status": true, "variable": true, "workflow": true,
+}
+
+// ghAPICall reports whether api is the subcommand of the gh call c, with any flags before it. The first known
+// subcommand decides, so a flag value of several words does not hide it.
 func ghAPICall(c string) bool {
-	words := strings.FieldsFunc(c[len("gh"):], func(r rune) bool {
-		return isSpaceRune(r) || strings.ContainsRune("\"'`,()[]\\", r)
-	})
-	for i := 0; i < len(words); i++ {
-		w := words[i]
-		if !strings.HasPrefix(w, "-") {
-			return w == "api"
-		}
-		if !strings.Contains(w, "=") && (len(w) == 2 || strings.HasPrefix(w, "--")) {
-			i++
+	flags := false
+	for _, w := range strings.FieldsFunc(c[len("gh"):], func(r rune) bool {
+		return isSpaceRune(r) || strings.ContainsRune("\"'`,()[]\\+", r)
+	}) {
+		switch {
+		case w == "api":
+			return true
+		case strings.HasPrefix(w, "-"):
+			flags = true
+		case ghSubcommands[w] || !flags && w != "n": // n: the rest of an escaped line break
+			return false
 		}
 	}
 	return false
@@ -301,10 +310,19 @@ func quoteAt(s string, i int) string {
 	return ""
 }
 
-// codeState is the lexical state of inline code at one position: the open string delimiter and the bracket depth.
+// commentAt reports whether a # comment starts at i of the code.
+func commentAt(s string, i int) bool {
+	return s[i] == '#' && (i == 0 || isSpaceRune(rune(s[i-1])))
+}
+
+var closerOf = map[byte]byte{'(': ')', '[': ']', '{': '}'}
+
+// codeState is the lexical state of inline code at one position: the open string delimiter ("\n" in a comment), the
+// shell text in that string so far, and the open brackets.
 type codeState struct {
-	quote string
-	depth int
+	quote    string
+	shell    shellText
+	brackets []byte
 }
 
 // advance moves the state over s[from:to].
@@ -312,68 +330,120 @@ func (st *codeState) advance(s string, from, to int) {
 	for i := from; i < to; {
 		if st.quote != "" {
 			switch {
-			case s[i] == '\\':
-				i += 2
 			case hasAt(s, i, st.quote):
 				i += len(st.quote)
 				st.quote = ""
-			default:
-				if s[i] == '\n' && (st.quote == `"` || st.quote == `'`) {
-					st.quote = "" // a stray quote, such as an apostrophe in a comment
-				}
+			case s[i] == '\n' && (st.quote == `"` || st.quote == `'`):
+				st.quote = "" // a stray quote, not a string
 				i++
+			case st.quote == "\n":
+				i++
+			default:
+				i, _ = st.shell.step(s, i, to, true)
 			}
 			continue
 		}
-		if q := quoteAt(s, i); q != "" {
+		q := quoteAt(s, i)
+		if commentAt(s, i) {
+			q = "\n"
+		}
+		if q != "" {
 			st.quote = q
-			i += len(q)
+			st.shell = shellText{base: -1} // no command ends before a gh word
+			if q == "\n" {
+				i++
+			} else {
+				i += len(q)
+			}
 			continue
 		}
 		switch s[i] {
 		case '(', '[', '{':
-			st.depth++
+			st.brackets = append(st.brackets, s[i])
 		case ')', ']', '}':
-			st.depth--
+			if n := len(st.brackets); n > 0 {
+				st.brackets = st.brackets[:n-1]
+			}
 		}
 		i++
 	}
 }
 
-// shellText follows a shell command that stands inside a string literal.
+// shellText follows shell text inside a string literal: open holds the quotes and parentheses that are open, and base
+// how many of them were open where the gh call starts.
 type shellText struct {
-	quote byte // open shell quote
-	nest  int  // open shell parentheses
+	open []byte
+	base int
 }
 
-// ends consumes s[i] and reports whether it ends the simple command.
-func (sh *shellText) ends(s string, i int) bool {
-	c := s[i]
-	if sh.quote != 0 {
-		if c == sh.quote {
-			sh.quote = 0
-		}
-		return false
+// feed consumes s[i] and reports whether it ends the simple command that started at depth base.
+func (sh *shellText) feed(s string, i int) bool {
+	c, n := s[i], len(sh.open)
+	top := byte(0)
+	if n > 0 {
+		top = sh.open[n-1]
 	}
+	if top != 0 && (c == top || top == '(' && c == ')') && c != '(' {
+		sh.open = sh.open[:n-1]
+		return n == sh.base
+	}
+	command := n == 0 || n == sh.base || top == '(' || top == '`' // else the inside of a quoted word
 	switch c {
-	case '"', '\'', '`':
-		sh.quote = c
-	case '(':
-		sh.nest++
-	case ')':
-		if sh.nest == 0 {
-			return true
+	case '"', '\'':
+		if command {
+			sh.open = append(sh.open, c)
 		}
-		sh.nest--
-	case '&':
-		redirect := s[i-1] == '>' || s[i-1] == '<' || hasAt(s, i+1, ">")
-		return sh.nest == 0 && !redirect
-	case ';', '|', '\n':
-		return sh.nest == 0
+	case '`':
+		if command || top == '"' {
+			sh.open = append(sh.open, c)
+		}
+	case '(':
+		if command || top == '"' && s[i-1] == '$' {
+			sh.open = append(sh.open, c)
+		}
+	case ')', ';', '|', '\n':
+		return n == sh.base
+	case '&': // not a redirect such as 2>&1
+		return n == sh.base && s[i-1] != '>' && s[i-1] != '<' && !hasAt(s, i+1, ">")
 	case '#':
-		return sh.nest == 0 && isSpaceRune(rune(s[i-1]))
+		return n == sh.base && isSpaceRune(rune(s[i-1]))
 	}
 	return false
+}
+
+// step consumes the shell text at i, an escape sequence or an interpolation as a whole, and returns the next position
+// and whether the command ended. literal says that a string literal of the code holds the text.
+func (sh *shellText) step(s string, i, end int, literal bool) (int, bool) {
+	if s[i] == '\\' && i+1 < end {
+		if !literal {
+			return i + 2, false
+		}
+		switch s[i+1] {
+		case 'n':
+			return i + 2, len(sh.open) == sh.base
+		case '\\': // a shell backslash: it also escapes what follows
+			if i+3 < end && s[i+2] == '\\' {
+				return i + 4, false
+			}
+		case '"', '\'', '`':
+			return i + 2, sh.feed(s, i+1)
+		}
+		return i + 2, false
+	}
+	if (s[i] == '#' || s[i] == '$') && hasAt(s, i+1, "{") { // #{v} or ${v}
+		depth := 0
+		for j := i + 1; j < end && s[j] != '\n'; j++ {
+			switch s[j] {
+			case '{':
+				depth++
+			case '}':
+				if depth--; depth == 0 {
+					return j + 1, false
+				}
+			}
+		}
+	}
+	return i + 1, sh.feed(s, i)
 }
 
 // skipBlank returns the first position from i on that holds no blank (nor a line break, when lines is set).
@@ -397,81 +467,177 @@ func literalJoined(s string, i int, lines bool) bool {
 	return strings.IndexByte("fFrRbBuU", s[i]) >= 0 && quoteAt(s, i+1) != ""
 }
 
-// ghCallEnd returns where the gh call that starts at i ends, at most end; st is the state of the code at i. The call is
-// shell text in a string literal (it ends at a shell separator or with the literal), or a list of words, as in
-// ["gh","api"] (it ends with the bracket around it). A wrong guess can only refuse more: inlineGhAPIBody keeps the
-// rule that reads up to the next gh word.
-func ghCallEnd(s string, i, end int, st codeState) int {
+// skipLiteral returns the position after the string literal that opens at i with delimiter q.
+func skipLiteral(s string, i, end int, q string) int {
+	for i += len(q); i < end; i++ {
+		if s[i] == '\\' {
+			i++
+		} else if hasAt(s, i, q) {
+			return i + len(q)
+		}
+	}
+	return end
+}
+
+// ghCallText returns the text of the gh call that starts at i, at most up to end and without the comments between its
+// words; st is the state of the code at i. The scan is a tripwire for the usual shapes, not a parser of each language.
+// A wrong guess never allows more than before, because inlineGhAPIBody keeps the rule that reads up to the next gh word.
+func ghCallText(s string, i, end int, st codeState) string {
+	from := i
 	i += len("gh")
-	quote, depth := st.quote, st.depth
-	// list: gh is a word of its own, a literal or a variable
-	list := quote != "" && hasAt(s, i, quote) || quote == "" && hasAt(s, skipBlank(s, i, false), ",")
-	bare := quote == "" && !list // shell text without a literal that we know, such as perl q(...)
+	if st.quote == "" || hasAt(s, i, st.quote) {
+		j := skipBlank(s, i+len(st.quote), true)
+		if j < len(s) && (s[j] == ',' || s[j] == ']' || s[j] == ')' && st.quote != "") {
+			return ghWordsText(s, from, j, end, st)
+		}
+	}
+	return s[from:ghShellEnd(s, i, end, st)]
+}
+
+// inArguments reports whether the innermost open bracket is one of a call or a list, not of a block: a line break
+// does not end the statement there.
+func (st codeState) inArguments() bool {
+	n := len(st.brackets)
+	return n > 0 && st.brackets[n-1] != '{'
+}
+
+// ghShellEnd returns where a gh call in shell text ends: at a shell separator, or with the literal that holds it and
+// the literals joined to that one.
+func ghShellEnd(s string, i, end int, st codeState) int {
 	var sh shellText
-	nest := 0
+	quote, args := st.quote, st.inArguments()
+	var opener, closer byte // no literal we know: the text of a quote operator such as q{...}
+	if quote == "" {
+		if n := len(st.brackets); n > 0 {
+			opener = st.brackets[n-1]
+			closer = closerOf[opener]
+		}
+	} else {
+		sh.open = append(sh.open, st.shell.open...)
+	}
+	sh.base = len(sh.open)
+	if sh.base > 0 { // the gh word itself is quoted
+		j := i
+		if hasAt(s, j, `\`) {
+			j++
+		}
+		if c := sh.open[sh.base-1]; c != '(' && hasAt(s, j, string(c)) && !hasAt(s, i, quote) {
+			sh.open = sh.open[:sh.base-1]
+			sh.base--
+			i = j + 1
+		}
+	}
+	nest, same := 0, 0
 	for i < end {
 		c := s[i]
-		if quote != "" || bare {
-			if quote != "" && hasAt(s, i, quote) {
-				i += len(quote)
-				quote = ""
-				if !list && !literalJoined(s, i, depth > 0) {
-					return i
-				}
-				continue
-			}
-			if c == '\\' && i+1 < end {
-				e := s[i+1]
-				switch {
-				case list || bare:
-				case e == 'n':
-					if sh.quote == 0 && sh.nest == 0 {
-						return i
-					}
-				case e == '\\': // a shell backslash: it also escapes what follows
-					if i+3 < end && s[i+2] == '\\' {
-						i += 2
-					}
-				case e == '"' || e == '\'' || e == '`':
-					sh.ends(s, i+1)
-				}
-				i += 2
-				continue
-			}
-			if !list && sh.ends(s, i) {
+		if quote != "" && hasAt(s, i, quote) {
+			i += len(quote)
+			if quote == "\n" || !literalJoined(s, i, args) {
 				return i
 			}
-			i++
+			quote = ""
+			for i < end { // the code between joined literals
+				if q := quoteAt(s, i); q != "" {
+					if nest == 0 {
+						quote = q
+						i += len(q)
+						break
+					}
+					i = skipLiteral(s, i, end, q)
+					continue
+				}
+				switch s[i] {
+				case '(', '[', '{':
+					nest++
+				case ')', ']', '}':
+					if nest == 0 {
+						return i
+					}
+					nest--
+				case ',', ';':
+					if nest == 0 {
+						return i
+					}
+				}
+				if nest == 0 && !args && codeStatementEnd(s, i) {
+					return i
+				}
+				i++
+			}
+			if quote == "" {
+				return end
+			}
 			continue
 		}
+		if closer != 0 && c == closer && len(sh.open) == sh.base {
+			if same == 0 {
+				return i
+			}
+			same--
+		} else if opener != '(' && opener != 0 && c == opener && len(sh.open) == sh.base {
+			same++
+		}
+		next, done := sh.step(s, i, end, quote != "")
+		if done {
+			return i
+		}
+		i = next
+	}
+	return end
+}
+
+// ghWordsText returns the text of a gh call given as a list of words, as in ["gh","api"] or ("gh",["api"]): it ends
+// with the bracket around the words, and a list added to it with + belongs to it. from is the gh word, i the code after it.
+func ghWordsText(s string, from, i, end int, st codeState) string {
+	var out strings.Builder
+	args, nest := st.inArguments(), 0
+	argv := s[i] == ',' && hasAt(s, skipBlank(s, i+1, true), "[") // ("gh", [words], options)
+	joined := func(i int) bool {
+		j := skipBlank(s, i, args)
+		return hasAt(s, j, "+") || hasAt(s, j, ".concat")
+	}
+	for i < end {
 		if q := quoteAt(s, i); q != "" {
-			quote = q
-			i += len(q)
+			i = skipLiteral(s, i, end, q)
 			continue
 		}
-		switch c {
+		if commentAt(s, i) {
+			out.WriteString(s[from:i])
+			for i < end && s[i] != '\n' {
+				i++
+			}
+			from = i
+			continue
+		}
+		switch s[i] {
 		case '(', '[', '{':
 			nest++
 		case ')', ']', '}':
 			if nest > 0 {
 				nest--
-			} else if c == ']' && hasAt(s, skipBlank(s, i+1, false), "+") {
-				depth-- // ["gh", ...] + [...]
-			} else {
-				return i
+				if argv && nest == 0 && s[i] == ']' && !joined(i+1) {
+					return out.String() + s[from:i]
+				}
+			} else if s[i] != ']' || !joined(i+1) {
+				return out.String() + s[from:i]
+			} else if n := len(st.brackets); n > 0 { // ["gh", ...] + [...]
+				st.brackets = st.brackets[:n-1]
+				args = st.inArguments()
+			}
+		case ';':
+			if nest == 0 {
+				return out.String() + s[from:i]
 			}
 		}
-		if nest == 0 {
-			if c == ';' || c == ',' && !list {
-				return i
-			}
-			if depth <= 0 && codeStatementEnd(s, i) {
-				return i
-			}
+		if nest == 0 && !args && codeStatementEnd(s, i) {
+			return out.String() + s[from:i]
 		}
 		i++
 	}
-	return end
+	if from > end {
+		from = end
+	}
+	return out.String() + s[from:end]
 }
 
 // codeStatementEnd reports whether the code at i, outside any bracket, starts something other than the current call.
@@ -502,6 +668,10 @@ func ghAPICallWrites(c string) bool {
 	return matchInlineGhMethod(c, "POST", "PUT", "PATCH", "DELETE") || bodyFlagIn(c) && !matchInlineGhGet(c)
 }
 
+// ghCallWords is how many `gh` words one call may hold, its own and those in an endpoint or a value. The bound keeps
+// the scan of a long text linear.
+const ghCallWords = 8
+
 // inlineGhAPIBody ports inline_gh_api_body (T-0881): the text is cut at each `gh` word, so a GET on another gh call
 // exempts nothing. T-0994 adds a second look at the call alone, so a GET in later code exempts nothing either.
 func inlineGhAPIBody(s string) bool {
@@ -523,7 +693,11 @@ func inlineGhAPIBody(s string) bool {
 		}
 		state.advance(s, prev, st)
 		prev = st
-		if ghAPICallWrites(s[st:ghCallEnd(s, st, end, state)]) {
+		end = len(s)
+		if k+ghCallWords < len(starts) {
+			end = starts[k+ghCallWords]
+		}
+		if ghAPICallWrites(ghCallText(s, st, end, state)) {
 			return true
 		}
 	}
