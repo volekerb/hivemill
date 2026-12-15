@@ -812,6 +812,10 @@ func TestDownloadExpansionBounded(t *testing.T) {
 			"curl --remote-name-all https://h/a 'https://h/" + big + "'", "curl -o /tmp/a https://h/a --next -O 'https://h/" + big + "'",
 			"curl -g -O https://h/a --next -O 'https://h/" + big + "'", "curl -K /tmp/x -o /tmp/a 'https://h/" + big + "' -O https://h/a",
 			"curl -o /tmp/a 'https://h/" + big + "' -O 'https://h/" + big + "'", "curl -O --url 'https://h/" + big + "'",
+			"curl -o /tmp/{a,b} -O 'https://h/" + big + "'", "curl -o ''/tmp/{a,b}'' -O 'https://h/" + big + "'", "curl -o /tmp/a -O https://h/" + big,
+			"curl -o /tmp/a* -O 'https://h/" + big + "'", "curl -H \"$@\" -o /tmp/a 'https://h/" + big + "' -O https://h/a",
+			"curl --out-null -O https://h/a 'https://h/" + big + "'", "curl -g --no-globoff -O 'https://h/" + big + "'",
+			"curl $X -o /tmp/a 'https://h/" + big + "' -O https://h/a",
 			"curl -o /tmp/$(date +%F) https://h/a -O 'https://h/" + big + "'", "curl -o /tmp/$(date +%F) -O 'https://h/" + big + "'",
 			"sh -c \"curl -O 'https://h/" + big + "'\""} {
 			c.blocked(cmd, "coder", "/tmp")
@@ -831,6 +835,7 @@ func TestDownloadExpansionBounded(t *testing.T) {
 		for _, cmd := range []string{"curl 'https://h/" + big + "'", "curl -o /tmp/a 'https://h/" + big + "'", "curl -O 'https://" + big + "'",
 			"curl -o /tmp/a 'https://h/" + big + "' -O https://h/a", "curl -o /tmp/a 'https://h/" + big + "' --next -O https://h/a",
 			"curl -O https://h/a 'https://h/" + big + "'", "curl -g -O 'https://h/" + big + "'",
+			"curl -H \"X: $TOKEN\" --no-progress-meter -o '/tmp/{a}' 'https://h/" + big + "' -O https://h/a",
 			"echo 'curl -O https://h/" + big + " $(x)'; curl -o /tmp/a https://h/a"} {
 			c.allowed(cmd, "coder", "/tmp")
 		}

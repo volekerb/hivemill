@@ -1977,10 +1977,17 @@ const (
 
 // curlUnnamedURLs lists the URLs of a curl command whose {a,b} groups name no file: curl pairs the first output option of
 // each --next part with its first URL and so on, and with --globoff the groups are plain text. It lists none when the
-// pairs are not certain, as with an expansion, which can be any number of words.
-func curlUnnamedURLs(opts []downloadOpt, words []string) map[string]bool {
-	expands := func(w string) bool { return strings.ContainsAny(w, "$`") }
-	if anyOf(words, expands) {
+// pairs are not certain, as with a word of the script text that the shell can turn into several.
+func curlUnnamedURLs(text string, opts []downloadOpt, words []string) map[string]bool {
+	splits := func(w string) bool {
+		if !strings.ContainsAny(w, "{*?[$`") {
+			return false
+		}
+		n := strings.Count(text, w) // safe only when each place in the text has it as one quoted word
+		return n == 0 || n != strings.Count(text, " '"+w+"'")+strings.Count(text, ` "`+w+`"`) ||
+			(strings.Contains(w, "$") && strings.Contains(w, "@")) // "$@" is several words also in quotes
+	}
+	if anyOf(words, func(w string) bool { return strings.ContainsAny(w, "$`") || splits(w) }) { // a variable can be an option
 		return nil
 	}
 	unnamed := map[string]bool{}
@@ -2000,11 +2007,15 @@ func curlUnnamedURLs(opts []downloadOpt, words []string) map[string]bool {
 	for _, o := range opts {
 		urls, n = append(urls, words[n:o.at]...), o.at
 		switch {
-		case o.unsure || expands(o.val) || o.is("-K", "--config") || strings.HasPrefix(o.name, "--no-") || (o.name == "--url" && strings.HasPrefix(o.val, "@")):
+		case o.unsure || splits(o.val) || o.is("-K", "--config") || (o.name == "--url" && strings.HasPrefix(o.val, "@")):
 			return nil
+		case strings.HasPrefix(o.name, "--no-"):
+			if longOpt("--"+o.name[len("--no-"):], "--remote-name-all", "--globoff", "--next", "--out-null") {
+				return nil
+			}
 		case o.name == "--url":
 			urls = append(urls, o.val)
-		case o.is("-o", "--output"):
+		case o.is("-o", "--output", "--out-null"):
 			remote = append(remote, false)
 		case o.name == "--remote-name-all":
 			all = true
@@ -2032,10 +2043,7 @@ func (a *Analyzer) downloadTargets(name string, args []string, stdin stdinChanne
 	input := append(append([]string{}, stdin.hs...), strings.ReplaceAll(pipe, `\n`, "\n")) // echo -e and printf
 	isStdin := func(v string) bool { return v == "-" || rePTStdinPath.MatchString(ptNormpath(v)) }
 	expand := func(w string) string { return a.cfgExpand(substVars(w, a.vars)) }
-	var unnamed map[string]bool
-	if name == "curl" {
-		unnamed = curlUnnamedURLs(opts, words)
-	}
+	allOpts, allWords := opts, words
 	urls := words[:0:0]
 	for _, w := range words { // a local path is no URL: `wget` may be a word another command searches for
 		if x := expand(w); !strings.HasPrefix(x, "/") || strings.HasPrefix(x, "//") {
@@ -2155,7 +2163,7 @@ func (a *Analyzer) downloadTargets(name string, args []string, stdin stdinChanne
 	if byURL {
 		for _, w := range words {
 			names, ok := urlFileNames(name, expand(w), tree)
-			if !ok && !unnamed[w] {
+			if !ok && !curlUnnamedURLs(a.text, allOpts, allWords)[w] {
 				verdict = downloadTooMany
 			}
 			outs = append(outs, names...)
