@@ -353,13 +353,26 @@ var bundledValueRe = regexp.MustCompile(`^-[bcCdfghiMmnRrsuVz]+[kt]$`)
 // gitOptionRefusal refuses the git options that run a program or write a file; the planner and the boss hook share it.
 func gitOptionRefusal(args []string) string {
 	for _, a := range args {
-		if a == "--no-index" || strings.HasPrefix(a, "--output") || strings.HasPrefix(a, "--ext-diff") || strings.HasPrefix(a, "-O") ||
-			strings.HasPrefix(a, "--open-files-in-pager") || strings.HasPrefix(a, "--textconv") ||
-			strings.HasPrefix(a, "--upload-pack") || strings.HasPrefix(a, "--receive-pack") || strings.HasPrefix(a, "--exec") {
+		if strings.HasPrefix(a, "-O") || gitLongOptionRefused(a) {
 			return "git option " + a + " is not read-only: read with plain git log, show, diff or status"
 		}
 	}
 	return ""
+}
+
+// gitLongOptionRefused matches a long option that runs a program or writes a file, also by the
+// abbreviation git accepts (--out for --output).
+func gitLongOptionRefused(a string) bool {
+	if !strings.HasPrefix(a, "--") {
+		return false
+	}
+	name, _, _ := strings.Cut(a, "=")
+	for _, t := range []string{"--output", "--ext-diff", "--no-index", "--textconv", "--open-files-in-pager", "--upload-pack", "--receive-pack", "--exec"} {
+		if len(name) >= 4 && strings.HasPrefix(t, name) || strings.HasPrefix(name, t) {
+			return true
+		}
+	}
+	return false
 }
 
 func plannerFilter(argv []string) string {

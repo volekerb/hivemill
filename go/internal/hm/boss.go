@@ -721,10 +721,14 @@ func BossBash(cmd string) string {
 			for j < len(words) && strings.HasPrefix(words[j], "-") {
 				switch g := words[j]; g {
 				case "-c", "--config-env":
-					if g == "-c" && gitConfigRunsProgram(next(j+1)) {
+					if gitConfigRunsProgram(next(j + 1)) {
 						return "no git -c with a program or alias setting: use plain git reads"
 					}
 					j++
+				default:
+					if strings.HasPrefix(g, "--config-env=") && gitConfigRunsProgram(g) {
+						return "no git --config-env with a program or alias setting: use plain git reads"
+					}
 				case "-C", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--exec-path":
 					j++
 				}
@@ -777,7 +781,7 @@ func serviceRead(tool string, args []string) bool {
 
 // gitConfigRunsProgram reports a git -c setting that can run a program or define an alias.
 func gitConfigRunsProgram(kv string) bool {
-	for _, k := range []string{"alias", "pager", "editor", "ssh", "command", "fsmonitor", "hookspath", "askpass", "program", "textconv", "external", "exec", "gpg", "credential", "filter"} {
+	for _, k := range []string{"alias", "pager", "editor", "ssh", "command", "fsmonitor", "hookspath", "askpass", "program", "textconv", "external", "exec", "gpg", "credential", "filter", "gitproxy", "hook", "include", "cmd", "tool"} {
 		if strings.Contains(kv, k) {
 			return true
 		}
@@ -787,12 +791,20 @@ func gitConfigRunsProgram(kv string) bool {
 
 // killsGroup reports a kill of a process group: id 0, or a negative id (a longer number than any signal).
 func killsGroup(args []string) bool {
+	sig, dd := false, false // a signal option came first; "--" ended the options
 	for _, a := range args {
-		if a == "0" {
+		switch {
+		case a == "0":
 			return true
-		}
-		if len(a) > 3 && a[0] == '-' && a[1] >= '0' && a[1] <= '9' {
-			return true
+		case a == "--":
+			dd = true
+		case len(a) > 1 && a[0] == '-' && a[1] >= '0' && a[1] <= '9':
+			if dd || sig || len(a) > 3 {
+				return true
+			}
+			sig = true
+		case len(a) > 1 && a[0] == '-':
+			sig = true // -s TERM, -TERM: the next -N is a negative id
 		}
 	}
 	return false

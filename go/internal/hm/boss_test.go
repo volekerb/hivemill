@@ -379,6 +379,7 @@ func TestBossBashServicesKillsAndGitOptions(t *testing.T) {
 	refused := []string{
 		"systemctl restart hivemill", "systemctl --user stop x", "sudo systemctl enable x", "systemctl", "launchctl unload x", "launchctl kickstart x",
 		"pkill -f hivemill", "killall hivemill", "kill -9 -1234", "kill 0", "kill -- -1234",
+		"kill -9 -1", "kill -- -1", "kill -s term -1", "git diff --out=/x", "git --config-env=core.pager=v log", "git -c core.gitproxy=x ls-remote r",
 		"git diff --output=/x", "git log --ext-diff", "git -C /x show -O/x", "git grep --open-files-in-pager=x y", "git diff --no-index a b",
 		"git --git-dir /x --no-pager commit -m y", "git --git-dir /x push origin HEAD", "git -c core.pager=x log", "git ls-remote --upload-pack=x r",
 	}
