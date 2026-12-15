@@ -808,7 +808,7 @@ func (a *Analyzer) cmd(words []string, depth int, piped, inLoose bool, hstrs, en
 	if err := a.persistWrite(name, rest); err != nil {
 		return err
 	}
-	if err := a.persistDownload(name, rest); err != nil {
+	if err := a.persistDownload(name, rest, a.activeStdin(stdin, piped, hstrs)); err != nil {
 		return err
 	}
 	if a.noPush() {
@@ -1808,44 +1808,310 @@ func badUTF8Len(b []byte) int {
 	return n
 }
 
-// The short options of curl and wget that take a value: the rest of their word is that value, not more options.
-const (
-	curlValued = "AbcCdDeEFHKmoPQrtTuUwxXyYz"
-	wgetValued = "aABDeiIlnoOPQRtTUwX"
-)
-
-var reCurlWriteOut = regexp.MustCompile(`%output\{(?:>>)?([^}]*)\}`)
-
-// shortOptAt is the index just after the first letter of letters in the bundled short options w (-sSLo), or 0.
-func shortOptAt(w, letters, valued string) int {
-	if len(w) < 2 || w[0] != '-' || w[1] == '-' {
-		return 0
-	}
-	for i := 1; i < len(w); i++ {
-		if strings.IndexByte(letters, w[i]) >= 0 {
-			return i + 1
-		}
-		if strings.IndexByte(valued, w[i]) >= 0 {
-			return 0
-		}
-	}
-	return 0
+// downloadTool names the options of curl or wget that take a value: short letters, then the long ones. A value is not an
+// option and not a URL, so persistDownload has to know where each one ends.
+type downloadTool struct {
+	short string
+	long  []string
 }
 
-// downloadValues lists the values of the named options. Unlike optValues it never skips a word: the value of an option
-// it does not know can look like an option, and skipping the word after it would hide a real one.
-func downloadValues(args []string, letters, valued string, longs ...string) []string {
-	var out []string
-	for k, w := range args {
-		opt, val, eq := strings.Cut(w, "=")
-		i := shortOptAt(w, letters, valued)
+var downloadTools = map[string]downloadTool{
+	"curl": {"AbcCdDeEFHKmoPQrtTuUwxXyYz", longNames(`abstract-unix-socket alt-svc aws-sigv4 cacert capath cert cert-type ciphers config
+		connect-timeout connect-to continue-at cookie cookie-jar create-file-mode crlfile curves data data-ascii data-binary data-raw
+		data-urlencode delegation dns-interface dns-ipv4-addr dns-ipv6-addr dns-servers doh-url dump-header ech egd-file engine
+		etag-compare etag-save expect100-timeout form form-string ftp-account ftp-alternative-to-user ftp-method ftp-port
+		ftp-ssl-ccc-mode happy-eyeballs-timeout-ms haproxy-clientip header hostpubmd5 hostpubsha256 hsts interface ipfs-gateway ip-tos
+		json keepalive-cnt keepalive-time key key-type krb libcurl limit-rate local-port login-options mail-auth mail-from mail-rcpt
+		max-filesize max-redirs max-time netrc-file noproxy oauth2-bearer output output-dir parallel-max pass pinnedpubkey preproxy
+		proto proto-default proto-redir proxy proxy1.0 proxy-cacert proxy-capath proxy-cert proxy-cert-type proxy-ciphers proxy-crlfile
+		proxy-header proxy-key proxy-key-type proxy-pass proxy-pinnedpubkey proxy-service-name proxy-tls13-ciphers proxy-tlsauthtype
+		proxy-tlspassword proxy-tlsuser proxy-user pubkey quote random-file range rate referer request request-target resolve retry
+		retry-delay retry-max-time sasl-authzid service-name sigalgs socks4 socks4a socks5 socks5-gssapi-service socks5-hostname
+		speed-limit speed-time ssl-sessions stderr telnet-option tftp-blksize time-cond tls13-ciphers tlsauthtype tls-max tlspassword
+		tlsuser trace trace-ascii trace-config unix-socket upload-file upload-flags url url-query user user-agent variable
+		vlan-priority write-out`)},
+	"wget": {"aABDeiIlnoOPQRtTUwX", longNames(`accept accept-regex append-output base bind-address body-data body-file ca-certificate
+		ca-directory certificate certificate-type ciphers compression config connect-timeout crl-file cut-dirs default-page
+		directory-prefix dns-timeout domains exclude-directories exclude-domains execute follow-tags ftp-password ftp-user header
+		hsts-file http-password http-user ignore-tags include-directories input-file level limit-rate load-cookies local-encoding
+		method output-document output-file password pinnedpubkey post-data post-file prefer-family private-key private-key-type
+		progress proxy-password proxy-user quota read-timeout referer regex-type reject rejected-log reject-regex remote-encoding
+		report-speed restrict-file-names retry-on-http-error save-cookies secure-protocol start-pos timeout tries use-askpass user
+		user-agent wait waitretry warc-dedup warc-file warc-header warc-max-size warc-tempdir`)},
+}
+
+func longNames(s string) []string {
+	names := strings.Fields(s)
+	for i := range names {
+		names[i] = "--" + names[i]
+	}
+	return names
+}
+
+// downloadOpt is one option of a download command. exact: name is a known option that takes a value. unsure: the word
+// before it is a shortened option, so this one may be that option's value. vars: curl fills {{variables}} into val.
+type downloadOpt struct {
+	name, val           string
+	exact, unsure, vars bool
+}
+
+// is reports that o is one of names: spelled out, a short option, or a shortened long one.
+func (o downloadOpt) is(names ...string) bool {
+	return containsStr(names, o.name) || (!o.exact && longOpt(o.name, names...))
+}
+
+// parse splits args into the options with their values and the other words (the URLs).
+func (d downloadTool) parse(args []string) (opts []downloadOpt, words []string) {
+	unsure := false
+	for i := 0; i < len(args); i++ {
+		w, wasUnsure := args[i], unsure
+		unsure = false
 		switch {
-		case i > 0 && i < len(w):
-			out = append(out, w[i:])
-		case longOpt(opt, longs...) && eq:
+		case w == "--":
+			return opts, append(words, args[i+1:]...)
+		case strings.HasPrefix(w, "--"):
+			opt, val, eq := strings.Cut(w, "=")
+			rest, vars := strings.CutPrefix(opt, "--expand-")
+			if vars { // curl: the same option with {{variables}} in its value
+				opt = "--" + rest
+			}
+			o := downloadOpt{name: opt, val: val, exact: containsStr(d.long, opt), unsure: wasUnsure, vars: vars}
+			if !eq && i+1 < len(args) {
+				if o.exact && !wasUnsure {
+					i++
+					o.val = args[i]
+				} else if longOpt(opt, d.long...) { // shortened: take the next word as the value, and still read it as a word
+					o.val, unsure = args[i+1], true
+				}
+			}
+			opts = append(opts, o)
+		case len(w) > 1 && w[0] == '-':
+			for j := 1; j < len(w); j++ {
+				o := downloadOpt{name: "-" + w[j:j+1], unsure: wasUnsure}
+				if strings.IndexByte(d.short, w[j]) >= 0 {
+					if o.val = w[j+1:]; o.val == "" && i+1 < len(args) {
+						o.val = args[i+1]
+						if unsure = wasUnsure; !unsure { // not sure this is an option: the next word may be a URL
+							i++
+						}
+					}
+					j = len(w)
+				}
+				opts = append(opts, o)
+			}
+		default:
+			words = append(words, w)
+		}
+	}
+	return opts, words
+}
+
+// curlConfigArgs turns the text of a curl config file into the arguments it stands for.
+func curlConfigArgs(text string) []string {
+	var out []string
+	for _, line := range strings.Split(strings.ReplaceAll(text, `\n`, "\n"), "\n") {
+		line = strings.Trim(line, " \t\r'\"")
+		if line == "" || line[0] == '#' {
+			continue
+		}
+		key, val := line, ""
+		if i := strings.IndexAny(line, " \t=:"); i >= 0 {
+			key, val = line[:i], strings.Trim(line[i:], " \t=:'\"")
+		}
+		if key[0] != '-' {
+			key = "--" + key
+		}
+		if out = append(out, key); val != "" {
 			out = append(out, val)
-		case (i > 0 || longOpt(opt, longs...)) && k+1 < len(args):
-			out = append(out, args[k+1])
+		}
+	}
+	return out
+}
+
+// wgetrcOpts are the wgetrc commands (`-e key=value`) that decide where wget writes, as the option each stands for.
+var wgetrcOpts = map[string]string{"outputdocument": "--output-document", "logfile": "--output-file", "dirprefix": "--directory-prefix",
+	"savecookies": "--save-cookies", "hstsfile": "--hsts-file", "warcfile": "--warc-file", "rejectedlog": "--rejected-log",
+	"defaultpage": "--default-page", "dirstruct": "--force-directories", "recursive": "--recursive", "mirror": "--mirror",
+	"pagerequisites": "--page-requisites"}
+
+var (
+	reCurlWriteOut = regexp.MustCompile(`%output\{(?:>>)?([^}]*)\}`)
+	reCurlGlobRef  = regexp.MustCompile(`#[0-9]+`)
+)
+
+// downloadTargets lists the paths a curl or wget command writes, as far as its words tell. ok is false when an output
+// name is built from curl variables, which cannot be read here.
+func (a *Analyzer) downloadTargets(name string, args []string, stdin stdinChannel) (targets []string, ok bool) {
+	tool := downloadTools[name]
+	opts, words := tool.parse(args)
+	expand := func(w string) string { return a.cfgExpand(substVars(w, a.vars)) }
+	add := func(vals ...string) {
+		for _, v := range vals {
+			if v != "" && v != "-" {
+				targets = append(targets, expand(v))
+			}
+		}
+	}
+	addOpt := func(o downloadOpt) {
+		add(o.val)
+		targets = append(targets, a.substOutput(o)...)
+	}
+	var outs, dirs, pages []string // curl -o values (relative to its output directory), directories, wget's --default-page
+	byURL, tree := false, false    // the file takes its name from the URL; from the URL's whole path
+	if name == "curl" {
+		for _, o := range opts {
+			if o.is("-K", "--config") && (o.val == "-" || rePTStdinPath.MatchString(ptNormpath(o.val))) {
+				for _, t := range append(append([]string{}, stdin.hs...), stdin.pipe) {
+					more, urls := tool.parse(curlConfigArgs(t))
+					opts, words = append(opts, more...), append(words, urls...)
+				}
+				break
+			}
+		}
+		next := false
+		for _, o := range opts {
+			output := o.is("-o", "--output")
+			switch {
+			case o.is("--output-dir") && !output:
+				dirs = append(dirs, o.val)
+			case output:
+				targets = append(targets, a.substOutput(o)...)
+				outs = append(outs, reCurlGlobRef.ReplaceAllString(o.val, "*")) // #1 is a part of the URL's glob
+				if o.is("--output-dir") {
+					dirs = append(dirs, o.val)
+				}
+			case o.is("-D", "-c", "--dump-header", "--cookie-jar", "--trace", "--trace-ascii", "--stderr", "--etag-save", "--hsts",
+				"--alt-svc", "--libcurl", "--ssl-sessions"):
+				addOpt(o)
+			case o.is("-w", "--write-out"):
+				for _, m := range reCurlWriteOut.FindAllStringSubmatch(o.val, -1) {
+					add(m[1])
+				}
+			case o.name == "--url":
+				words = append(words, o.val)
+				continue
+			case o.is("-O", "-J", "--remote-name", "--remote-name-all", "--remote-header-name"):
+				byURL = true
+				continue
+			case o.is("-:", "--next"):
+				next = true
+				continue
+			default:
+				continue
+			}
+			if o.vars && strings.Contains(o.val, "{{") {
+				return nil, false
+			}
+		}
+		if next && len(dirs) > 0 { // each --next part has its own output directory, or none
+			dirs = append(dirs, "")
+		}
+	} else {
+		for _, o := range opts {
+			if o.is("-e", "--execute") {
+				key, val, _ := strings.Cut(o.val, "=")
+				key = strings.ToLower(strings.NewReplacer("-", "", "_", "").Replace(strings.TrimSpace(key)))
+				if long := wgetrcOpts[key]; long != "" {
+					opts = append(opts, downloadOpt{name: long, val: strings.TrimSpace(val), exact: true, unsure: o.unsure})
+				}
+			}
+		}
+		byURL = true
+		for _, o := range opts {
+			switch {
+			case o.is("-O", "--output-document"):
+				addOpt(o)
+				byURL = byURL && o.unsure
+			case o.is("-o", "-a", "--output-file", "--append-output", "--save-cookies", "--hsts-file", "--warc-file", "--rejected-log"):
+				addOpt(o)
+			case o.is("-P", "--directory-prefix"):
+				dirs = append(dirs, o.val)
+			case o.is("--default-page"):
+				pages = append(pages, o.val)
+			case o.is("-x", "-r", "-m", "-p", "--force-directories", "--recursive", "--mirror", "--page-requisites"):
+				tree = true
+			}
+		}
+		for _, o := range opts {
+			byURL = byURL && (o.name != "--spider" || o.unsure) // --spider saves nothing
+		}
+	}
+	if len(dirs) == 0 {
+		dirs = []string{""}
+	}
+	if byURL {
+		for _, w := range words {
+			outs = append(outs, urlFileNames(name, expand(w), tree)...)
+		}
+		outs = append(outs, pages...)
+	}
+	for _, d := range dirs {
+		if byURL {
+			if d == "" {
+				add(".")
+			} else {
+				add(strings.TrimRight(expand(d), "/") + "/.")
+			}
+		}
+		for _, f := range outs {
+			if d == "" || f == "-" || f == "" {
+				add(f)
+			} else {
+				add(strings.TrimRight(expand(d), "/") + "/" + expand(f))
+			}
+		}
+	}
+	return targets, true
+}
+
+// substOutput is the redirect-by-substitution check of script() for an output option: the analyzer cuts an unquoted
+// substitution out of its word, so the command text is read for one after o's value that spells a protected name.
+func (a *Analyzer) substOutput(o downloadOpt) []string {
+	re, err := regexp.Compile(regexp.QuoteMeta(strings.TrimLeft(o.name, "-")) + `[\s=]*(` +
+		regexp.QuoteMeta(strings.TrimSuffix(o.val, "$SUB")) + `\$\([^)]*)`)
+	if err != nil { // a value that is not UTF-8
+		return nil
+	}
+	var out []string
+	for _, m := range re.FindAllStringSubmatch(a.text, -1) {
+		if PersistCode(m[1]) {
+			out = append(out, m[1])
+		}
+	}
+	return out
+}
+
+// urlFileNames lists the names a download of u gets on disk: the last part of its path, and with tree (wget's directory
+// options) the host and path with any number of leading directories cut.
+func urlFileNames(tool, u string, tree bool) []string {
+	if i := strings.IndexByte(u, '#'); i >= 0 {
+		u = u[:i]
+	}
+	if i := strings.IndexByte(u, '?'); i >= 0 {
+		if tool == "wget" { // wget keeps the query in the name, so it is never a protected name
+			return nil
+		}
+		u = u[:i]
+	}
+	if i := strings.Index(u, "://"); i >= 0 {
+		u = u[i+3:]
+	}
+	if tool == "curl" {
+		u = strings.TrimRight(u, "/")
+	} else if dec, err := url.PathUnescape(u); err == nil { // wget decodes the name
+		u = dec
+	}
+	if !strings.ContainsAny(u, "/$`") {
+		return nil // a host alone
+	}
+	names := []string{pyBasename(u)}
+	for p, more := u, tree; more; _, p, more = strings.Cut(p, "/") {
+		names = append(names, p)
+	}
+	var out []string
+	for _, n := range names {
+		if n != "" && (!strings.ContainsAny(n, "$`") || PersistCode(n)) {
+			out = append(out, n)
 		}
 	}
 	return out
@@ -1853,66 +2119,14 @@ func downloadValues(args []string, letters, valued string, longs ...string) []st
 
 // persistDownload (T-2496, T-0337) checks the files curl and wget write against the protected config/init files: the
 // output options, and the URL's own name in the directory the download lands in.
-func (a *Analyzer) persistDownload(name string, args []string) error {
-	var files, dirs []string
-	byURL := false // the file takes its name from the URL
-	switch name {
-	case "curl":
-		files = downloadValues(args, "oDc", curlValued, "--output", "--dump-header", "--cookie-jar", "--trace", "--trace-ascii",
-			"--stderr", "--etag-save", "--hsts", "--alt-svc", "--libcurl")
-		for _, v := range downloadValues(args, "w", curlValued, "--write-out") {
-			for _, m := range reCurlWriteOut.FindAllStringSubmatch(v, -1) {
-				files = append(files, m[1])
-			}
-		}
-		for k, w := range args {
-			opt, val, eq := strings.Cut(w, "=")
-			if len(opt) > len("--output") && longOpt(opt, "--output-dir") { // --output itself is the file option
-				if eq {
-					dirs = append(dirs, val)
-				} else if k+1 < len(args) {
-					dirs = append(dirs, args[k+1])
-				}
-			}
-			byURL = byURL || shortOptAt(w, "OJ", curlValued) > 0 || longOpt(w, "--remote-name", "--remote-name-all", "--remote-header-name")
-		}
-	case "wget":
-		outs := downloadValues(args, "O", wgetValued, "--output-document")
-		files = append(outs, downloadValues(args, "oae", wgetValued, "--output-file", "--append-output", "--save-cookies",
-			"--execute", "--hsts-file", "--warc-file")...)
-		dirs = downloadValues(args, "P", wgetValued, "--directory-prefix")
-		byURL = len(outs) == 0
-	default:
+func (a *Analyzer) persistDownload(name string, args []string, stdin stdinChannel) error {
+	if _, ok := downloadTools[name]; !ok {
 		return nil
 	}
-	if len(dirs) == 0 {
-		dirs = []string{"."}
-	}
-	targets := append([]string{}, files...)
-	for _, d := range dirs {
-		d = strings.TrimRight(d, "/") + "/"
-		if name == "curl" {
-			for _, f := range files {
-				targets = append(targets, d+f)
-			}
-		}
-		if !byURL {
-			continue
-		}
-		targets = append(targets, d)
-		for _, w := range args {
-			u := a.cfgExpand(substVars(w, a.vars))
-			if i := strings.IndexAny(u, "?#"); i >= 0 {
-				u = u[:i]
-			}
-			base := pyBasename(u)
-			if dec, err := url.PathUnescape(base); err == nil { // wget decodes the name
-				base = dec
-			}
-			if base != "" && (!strings.ContainsAny(base, "$`") || PersistCode(base)) {
-				targets = append(targets, d+base)
-			}
-		}
+	targets, ok := a.downloadTargets(name, args, stdin)
+	if !ok {
+		return blockf("`" + name + "` with an output name built from its variables, which cannot be checked against the protected " +
+			"config/init files; write the name out")
 	}
 	for _, t := range targets {
 		if a.persistHit(t, false, true) {
