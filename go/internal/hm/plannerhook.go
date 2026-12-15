@@ -316,13 +316,7 @@ func plannerCommand(argv []string) string {
 		if len(args) == 0 || !gitRead[args[0]] {
 			return "the planner may only run read-only git (log, show, diff, status, blame, grep, ls-files, rev-parse, ...), with -C DIR"
 		}
-		for _, a := range args[1:] {
-			if a == "--no-index" || strings.HasPrefix(a, "--output") || strings.HasPrefix(a, "--ext-diff") || strings.HasPrefix(a, "-O") ||
-				strings.HasPrefix(a, "--open-files-in-pager") || strings.HasPrefix(a, "--textconv") {
-				return "git option " + a + " is not read-only"
-			}
-		}
-		return ""
+		return gitOptionRefusal(args[1:])
 	case "gh":
 		if len(argv) < 3 || ghRead[argv[1]] == nil || !ghRead[argv[1]][argv[2]] {
 			return "the planner may only read with gh: pr list|view|diff|checks|status, issue list|view, run list|view, repo view"
@@ -355,6 +349,31 @@ var filters = map[string]filterRule{
 }
 
 var bundledValueRe = regexp.MustCompile(`^-[bcCdfghiMmnRrsuVz]+[kt]$`)
+
+// gitOptionRefusal refuses the git options that run a program or write a file; the planner and the boss hook share it.
+func gitOptionRefusal(args []string) string {
+	for _, a := range args {
+		if strings.HasPrefix(a, "-O") || gitLongOptionRefused(a) {
+			return "git option " + a + " is not read-only: read with plain git log, show, diff or status"
+		}
+	}
+	return ""
+}
+
+// gitLongOptionRefused matches a long option that runs a program or writes a file, also by the
+// abbreviation git accepts (--out for --output).
+func gitLongOptionRefused(a string) bool {
+	if !strings.HasPrefix(a, "--") {
+		return false
+	}
+	name, _, _ := strings.Cut(a, "=")
+	for _, t := range []string{"--output", "--ext-diff", "--no-index", "--textconv", "--open-files-in-pager", "--upload-pack", "--receive-pack", "--exec"} {
+		if len(name) >= 4 && strings.HasPrefix(t, name) || strings.HasPrefix(name, t) {
+			return true
+		}
+	}
+	return false
+}
 
 func plannerFilter(argv []string) string {
 	name := filepath.Base(argv[0])
