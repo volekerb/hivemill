@@ -282,3 +282,101 @@ are the existing drafts.
 | 7b | S7 | Measure start time, task wall time, CI and merge turnaround, resource use and cleanup residue | 7a |
 | 7c | S7 | Opt-in per project, then per worker; rollback holds required jobs instead of running them on the host | 7a |
 | 7d | S7 | SECURITY.md, setup docs, console and release text state the observed guarantees; remove stale sandbox references | 7b, 7c |
+
+## Launch paths at HEAD
+
+Added for task T-2506, 15 December 2026, against commit `9b5579a9a`. The audit above was made at `1e019c2ee`; this
+section and the two after it re-check the launch code at the newer commit. Documentation only: nothing was installed,
+configured or changed. Start point: a search of `go/internal/hm`, `go/internal/install` and `go/cmd` for `exec.Command`
+and `CommandContext`. Paths without a directory are in `go/internal/hm/`. In these three sections "HEAD" is `9b5579a9a`
+and every line number is that commit's, not the one in the first paragraph. The gate, proof dry run and project gate
+rows share launch sites (`projectgate.go`); they are listed apart because each is reached from a different caller, so
+count call sites, not rows. The Baseline and the sections before this one cite `1e019c2ee`, so the same code has
+different line numbers there (for example `execProjectGateAt` is `projectgate.go:133-141` there). On a clone-mode
+machine `execProjectGateAt` also passes `GATE_TIMEOUT_S` to the gate command; that is a value the command may read, not a
+limit the runner enforces, so the Baseline statement that only the ssh client has a deadline still holds.
+
+"Whose code" is the code the process can run: the runner's own, the base branch, or the task branch (code a model
+wrote). "Executor" says whether ADR 0011 decision 2 ("all paths go through one executor") has to cover the row: yes when
+the process can run task-branch or model-written code, or hold a credential.
+
+| Path | File and function | What it runs | Whose code | Credentials and network | Must use the executor |
+|---|---|---|---|---|---|
+| task session | `session.go` `StartSession` (`hc run --bg`, `env -i ... claude`) | A Claude session with shell tools in the task clone | Task branch, and whatever the model writes | The account's real home, so its logins and keys; open network | Yes |
+| judge | `judge.go:350` `StartSession` | A Claude session in the clone the task session wrote | Task branch | As the task session | Yes |
+| gate (Stop hook) | `gate.go` `rerunProofs` (bash at `gate.go:386-403`), `execProjectGateAt` in `projectgate.go`, `required_checks.go:169` | Proofs, `gate_cmd`, required checks, `affected --run`, base-commit re-runs | Task branch; required checks come from the base branch | Runner environment minus Claude and GitHub token variables; open network; all files readable | Yes |
+| proof dry run | `proofdryrun.go` `DryRunProof` (`bash -c` through `runCtxAttr`); `projectgate.go` `DryRunProjectGate` for a proposed gate | One proof, or a proposed gate command, when a task is filed or a gate is replaced | Base branch checkout, but the command text comes from a task spec or the owner | `jobEnv()` (no Claude, GitHub, `FACTORY_` or guard variables); open network | Yes |
+| main CI | `mainci.go` `queueMainCI` builds a `ciJob` (`Main` set, `Clone` is the project repository); `keepFailingOutput` (`mainci.go:469-504`) runs `bash -c` and `tail` in the job's checkout | The project's gate command on the merged base head, as a queued local job | Base branch (after merge, so it includes merged task code) | `jobEnv()`; open network; no run marker | Yes |
+| review stage | `review.go` `reviewJob`: no direct launch. It builds a `ciJob` with `Review = true` and queues it | The project's review command, in a fresh detached checkout of the gated head | Task branch head; the command itself is project configuration | Job environment plus `HIVEMILL_PR`, `HIVEMILL_PR_URL`, `HIVEMILL_HEAD`, `HIVEMILL_BASE` and `HIVEMILL_TASK`; a headless reviewer needs the model API, so it needs credentials and network | Yes |
+| local jobs | `localjob.go:117` `exec.Command` with `setsid` and a `flock` file; `localjob.go:724` for the machine-size probe | Every queued job: run CI gate, main CI, review stage | Task branch or base branch, by job | `jobEnv()`; open network; time limit and slot count only | Yes |
+| self-update build | `selfupdate.go:183` and `:194` `Tools.Sh` (`go build` of `hivemill` and `worker-guard` in a detached worktree of the target commit) | A compiler run over the target commit | Base branch (a commit of the project's own repository); build steps and generators run code | Runner environment through `goBuildEnv(os.Environ())`; the module download needs the network | No. Runner code; listed so the policy says why it is out |
+| planner | `planner.go:100` `StartSession` (role `planner`) | A long-lived Claude session whose working directory is a per-role directory under the factory state directory (`planner.go:93`), next to the database and run records | Runner configuration and what the model writes | As the task session; its working directory is not a task clone | Yes if it keeps shell tools; decide, do not assume |
+| boss | `boss.go:274` `StartSession` (role boss) | A long-lived Claude session in a per-role directory under the factory state directory (`boss.go:267`) | As the planner | As the task session | As the planner |
+| project gate | `projectgate.go:103` (`DryRunProjectGate`), `projectgate.go:171` (`execProjectGateAt`) | The project's `gate_cmd` with `bash -c`; local with a run marker, remote through `place.sh` | Task branch | `cleanEnv()`; on a clone-mode machine run under `env GATE_TIMEOUT_S=`; open network | Yes. Same launch as the gate row |
+| release task | `releasetask.go:625` `runReleaseCmd` (no shell; `releaseArgv` splits the text); started detached at `releasetask.go:228` as `hivemill release-run` | The project's `release_cmd`, in a fresh worktree of the base branch, twice (dry run, then real) | Base branch plus the project's configuration | Cleaned environment, plus whatever the command expands from the home (signing identity, upload credentials, `secretstore.go` on a Mac); open network | Decide: it needs credentials by design, so it cannot take a no-credential profile |
+| remote placement | `placement.go` (`hc exec --on` probes at `:327`), `clonemachine.go:101-179` `rsh` and `place.sh` over ssh, `session.go:244-263` `hc run --on` | The same launches as above, on another machine | As the row it carries | The worker's user or the ssh user; open network | Yes: every fallback target as well |
+
+Other launches found in the search, none of which runs task-branch code: `merge.go:1572` and `:1588` (`bash -n` and
+`type`, which parse text), `spec.go:255` (`bash -n`), `tools.go:86` (the shared `git` and `gh` wrapper),
+`caps.go:129-133` and `load.go` (`sysctl`, `vm_stat`), `obs_pull.go:68` and `obs_service.go:37` (read-only ssh and
+service calls), `reap_unix.go:186` (`ps`, `lsof`), `secretstore.go:100` (the macOS keychain tool) and
+`go/internal/install/host.go` (install steps). `go/cmd/hivemill/delegate.go`, `forward.go` and `standalone.go` forward a
+session's `hivemill` call to the coordinator, which matters for the broker (see Review findings).
+
+Where the review was right or wrong:
+
+- **Right:** `gate.go`, `proofdryrun.go` and `mainci.go` start `bash -c` directly or through the job queue, outside
+  `StartSession`. So does `projectgate.go`.
+- **Right, with a refinement:** `review.go` has no launch of its own, because the review stage is a queued local job.
+  Its process starts in `localjob.go`, so one policy placed in the local-job launcher would cover the review stage, main
+  CI and the run CI job together; a policy placed only in `StartSession` and the proof runner would miss them.
+- **Missing from the review's list:** the release task (`releasetask.go`) and the self-update build (`selfupdate.go`).
+  The first runs project-configured code with credentials by design. The second builds a commit of the project's
+  repository and is outside the task boundary, but it should be named so the policy does not look as if it skips a path
+  by accident.
+- **Missing:** the planner and boss sessions, which use `StartSession` but are not task runs.
+
+## Run data at HEAD
+
+Everything below is a file under the account's `~/.claude` (the account of the runner, or of the worker's user on a
+session machine) or under the factory state directory. Today a session runs as the same account, so every item is
+readable, and most are writable, by code the session starts.
+
+| Data | Where | Written by | Read by | Decisions that depend on it |
+|---|---|---|---|---|
+| Session transcripts | `~/.claude/projects/*/<session>.jsonl` | The Claude process of each session (task, judge, planner, boss) | `caps.go` `ReadCaps` and the per-task spend through `SessionCosts` (`caps.go:204`, `:316`); `sessionend.go:52` for the usage on a `session.ended` event; `background.go:71-82` for busy detection; `boss.go:106-112` and `resilience.go:113` for resume; `clean.go:1488-1560` for cleanup | Task spend limit and daily and weekly dollar caps; background-job detection (a session that waits on a job reads idle); whether a boss or task session can be resumed; transcript compression |
+| Plan usage reading | `~/.claude/usage-limits.json`, written by the status line | The Claude status line of the account | `caps.go:53` (`ReadUsage`); `placement.go:327` reads each session machine's copy over `hc exec --on` | The 5-hour and 7-day usage caps, "usage unknown" holds (`caps.go:387-433`), the one probe run that refreshes a stale reading |
+| Claude trust and login state | `~/.claude.json` and `~/.claude` | Claude, and the runner for workspace trust (`placement.go:387` `trustOn`; `clean.go:735` and `:974` remove it) | Claude at start | Whether a session starts without a trust prompt; trust cleanup after a run |
+| Run records and logs | Factory state directory (database, events, per-run log directory) | The runner | The runner, and `hivemill` calls forwarded by sessions | Stop detection, rounds, holds, resume, cleanup |
+| Task clone | Under the factory home, or the session machine's own directory in clone mode | Created by the runner (`run.go:592-613`); written by the session | The runner, the gate, the judge | Gate results, resume, cleanup (`clean.go`, `reap.go`) |
+
+What follows from the table:
+
+- The transcript files that the spend caps, stop detection and resume read are in the same account home as the session.
+  A session, or any code it starts, can write them, and the runner treats their content as measurements.
+- `caps.go:204` sums spend from transcripts at model prices; it does not read a runner-side count. If transcripts moved
+  out of reach, spend and usage would need a runner-side source, or the session's own record would be the only one.
+- `placement.go` and `session.go` assume `~/.claude/projects` is the same path on the runner and, for a shared-home
+  worker, on the worker. A boundary that gives a run its own Claude configuration directory has to give `caps.go`,
+  `background.go`, `boss.go` and `clean.go` a way to find it, or those four stop seeing the run.
+- Stop detection (`background.go`) uses the last write time and the contents of the transcript. A run that can write
+  its transcript can make that check read idle or busy.
+- Cleanup (`clean.go`) gzips transcripts of ended runs and never deletes them. A per-run Claude directory needs the
+  same rule, or the record of what a session did goes with the directory.
+
+## Review findings
+
+The review of ADR 0011 called the plan sound with changes. Each finding is checked against `9b5579a9a`. "Confirmed"
+means the code shows it; "partly" means it holds with a stated difference; "not confirmed" means HEAD does not show it.
+
+| Finding | Result | Evidence |
+|---|---|---|
+| Launches do not share one entry point | Confirmed | Sessions use `StartSession` (`session.go`); proofs, gate commands and dry runs use `runCtxAttr` or `place.sh` (`projectgate.go:103`, `projectgate.go:171`, `proofdryrun.go:44`, `gate.go:334`); queued jobs use `localjob.go:117`; the release task uses `releasetask.go:625`. The review stage has no launch of its own and rides the local job path, so that part of the concern is smaller than stated |
+| Transcripts and usage are read from data a session can write | Confirmed | `caps.go:53`, `caps.go:204`, `sessionend.go:52`, `background.go:82`, `boss.go:112`; a session runs as the account that owns `~/.claude` |
+| GitHub access by network allowlist versus broker verbs | Partly | Today there is neither: egress is open (Baseline), and push and PR creation use the account's `gh` login or the token file of the optional wrapper (`session_credentials.go`). `prcreate.go` narrows PR creation to the session's own task and branch and checks the text, but it does so in code the session calls as the same account, so it is a convention, not a boundary. The record's choice of broker verbs over an allowlist fits this: an allowlist does not stop a leak through an allowed host |
+| How commits leave a run | Partly | The session pushes its own branch with git, with the guard hook limiting the command form, and `hivemill pr create` opens the PR. The guard is a hook inside the session, not a boundary, and no attempt-level policy is recorded for the push. The record's step "push and PR are done by the broker" is new work, not a rename of something present |
+| Where the gate runs | Confirmed | On the coordinator, or on the session machine for a clone-mode run (`clonemachine.go:151-156`), as the runner's account or the ssh user, in the task clone, with open network (`gate.go`, `projectgate.go`). A required-isolation policy has to cover both places and the base-commit re-runs (`gate.go:470-492`) |
+| Open question: resume | Confirmed | `resilience.go:102-133` resumes with the same launch and keeps no policy to compare against, so a resume with less isolation than the first attempt cannot be detected until a policy is recorded per attempt. `boss.go:83-112` resumes from a transcript on the same machine |
+| Open question: rollback | Confirmed, with a note | The record's rollback is an owner setting that switches required to off. No such setting or held state exists in `Defaults` or the run record at HEAD, so it is new state. The old `test_sandbox` setting (see Earlier sandbox work) must not be reused for it |
+| Open question: disk | Confirmed | No code sets a disk limit; `clean.go` and `clean_pressure.go` free space after the fact, and `placement.go` chooses a machine by free memory and load. The record already says disk is unsupported on the audit host, which matches HEAD |
+| iOS and Xcode outcome on Macs | Partly | The record has no native macOS backend and routes required work to a Linux worker or refuses it. Release builds run through `releasetask.go` with `release_cmd` on the runner's own Mac account, and signing material is reached through the account (`secretstore.go:100`). A Linux worker cannot run Xcode, so an iOS project under required isolation would be refused at every building step, and the release task has no isolated route. The record has to state that outcome |
