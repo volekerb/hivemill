@@ -143,11 +143,16 @@ func TestUvRunNestedAndStdinScanned(t *testing.T) {
 		"uv run --foo bar env bash -euo pipefail -c 'git push'",
 		"uv run --foo bar mytool bash +x -euo pipefail -c 'git push'",
 		"uv run --foo bar timeout 5 sh -c 'git push'",
+		"uv run --foo bar bash -euo pipefail -c 'git push'",
+		"uv run --foo bar bash -c -e 'git push'",
+		"uv run --foo bar bash -ceo pipefail 'git push'",
+		"uv run --foo bar uv run bash -c 'git push'",
 	}
 	stdin := []string{
 		"uv run python3" + heredoc, "uv run python3 -" + heredoc, "uv run --with x -- python3" + heredoc,
 		"uvx python3" + heredoc, "uv run env python3" + heredoc, "env uv run python3" + heredoc,
 		"uv run -" + heredoc, "uv run -" + literal, pipe + "uv run -", "uv run --foo bar -" + heredoc,
+		"uv run --script /dev/stdin" + heredoc, "uv run --foo bar uv run python3" + heredoc, "uv run --foo bar uv run -" + heredoc,
 		"uv run -- -" + heredoc, "uv run --foo bar -- -" + heredoc, "uv run --foo bar env python3" + heredoc,
 		"uv run --foo bar python3" + heredoc, "uv run --foo bar python3" + literal, pipe + "uv run --foo bar python3",
 		"cat <<'EOF' | uv run python3\n" + uvPyPush + "\nEOF",
@@ -157,6 +162,9 @@ func TestUvRunNestedAndStdinScanned(t *testing.T) {
 	allowed := []string{
 		"uv run --foo bar bash -c 'git status'",
 		"uv run --foo bar bash <<< 'echo hi'",
+		"uv run --cache-dir /tmp/c bash -euo pipefail -c 'git status'",
+		"uv run --foo bar uvx ruff check .",
+		"uv run --system-certs mytool --shell bash out.txt",
 		"uv run --color never pytest -k bash tests/test_x.py",
 		"uv run --color never pytest tests/test_x.py -k sh",
 		"echo hi | uvx --quiet pygmentize -l bash",
