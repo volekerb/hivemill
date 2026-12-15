@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -1868,7 +1869,9 @@ func (d downloadTool) parse(args []string) (opts []downloadOpt, words []string) 
 		unsure = false
 		switch {
 		case w == "--":
-			return opts, append(words, args[i+1:]...)
+			if !wasUnsure { // else it may be a value, and the options go on
+				return opts, append(words, args[i+1:]...)
+			}
 		case strings.HasPrefix(w, "--"):
 			opt, val, eq := strings.Cut(w, "=")
 			rest, vars := strings.CutPrefix(opt, "--expand-")
@@ -1909,23 +1912,43 @@ func (d downloadTool) parse(args []string) (opts []downloadOpt, words []string) 
 // curlConfigArgs turns the text of a curl config file into the arguments it stands for.
 func curlConfigArgs(text string) []string {
 	var out []string
-	for _, line := range strings.Split(strings.ReplaceAll(text, `\n`, "\n"), "\n") {
-		line = strings.Trim(line, " \t\r'\"")
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
 		if line == "" || line[0] == '#' {
 			continue
 		}
-		key, val := line, ""
-		if i := strings.IndexAny(line, " \t=:"); i >= 0 {
-			key, val = line[:i], strings.Trim(line[i:], " \t=:'\"")
+		i := strings.IndexAny(line, " \t=:")
+		if i < 0 {
+			i = len(line)
 		}
+		key, val := line[:i], strings.TrimLeft(line[i:], " \t=:")
 		if key[0] != '-' {
 			key = "--" + key
 		}
-		if out = append(out, key); val != "" {
-			out = append(out, val)
+		out = append(out, key)
+		if strings.HasPrefix(val, `"`) {
+			out = append(out, curlConfigQuoted(val[1:]))
+		} else if val != "" { // a bare value ends at the first blank
+			out = append(out, strings.Fields(val)[0])
 		}
 	}
 	return out
+}
+
+// curlConfigQuoted reads a double-quoted curl config value up to its closing quote.
+func curlConfigQuoted(s string) string {
+	var sb strings.Builder
+	for i := 0; i < len(s) && s[i] != '"'; i++ {
+		if s[i] == '\\' && i+1 < len(s) {
+			i++
+			if k := strings.IndexByte("tnrv", s[i]); k >= 0 {
+				sb.WriteByte("\t\n\r\v"[k])
+				continue
+			}
+		}
+		sb.WriteByte(s[i])
+	}
+	return sb.String()
 }
 
 // wgetrcOpts are the wgetrc commands (`-e key=value`) that decide where wget writes, as the option each stands for.
@@ -1940,10 +1963,12 @@ var (
 )
 
 // downloadTargets lists the paths a curl or wget command writes, as far as its words tell. ok is false when an output
-// name is built from curl variables, which cannot be read here.
+// name is built from curl variables, or the settings on stdin name a protected file: neither can be read for certain.
 func (a *Analyzer) downloadTargets(name string, args []string, stdin stdinChannel) (targets []string, ok bool) {
 	tool := downloadTools[name]
 	opts, words := tool.parse(args)
+	input := append(append([]string{}, stdin.hs...), strings.ReplaceAll(stdin.pipe, `\n`, "\n")) // echo -e and printf
+	isStdin := func(v string) bool { return v == "-" || rePTStdinPath.MatchString(ptNormpath(v)) }
 	expand := func(w string) string { return a.cfgExpand(substVars(w, a.vars)) }
 	add := func(vals ...string) {
 		for _, v := range vals {
@@ -1952,43 +1977,53 @@ func (a *Analyzer) downloadTargets(name string, args []string, stdin stdinChanne
 			}
 		}
 	}
-	addOpt := func(o downloadOpt) {
-		add(o.val)
-		targets = append(targets, a.substOutput(o)...)
-	}
 	var outs, dirs, pages []string // curl -o values (relative to its output directory), directories, wget's --default-page
 	byURL, tree := false, false    // the file takes its name from the URL; from the URL's whole path
 	if name == "curl" {
 		for _, o := range opts {
-			if o.is("-K", "--config") && (o.val == "-" || rePTStdinPath.MatchString(ptNormpath(o.val))) {
-				for _, t := range append(append([]string{}, stdin.hs...), stdin.pipe) {
+			if o.is("-K", "--config") && isStdin(o.val) {
+				for _, t := range input {
+					if PersistCode(t) {
+						return nil, false
+					}
 					more, urls := tool.parse(curlConfigArgs(t))
 					opts, words = append(opts, more...), append(words, urls...)
 				}
 				break
 			}
 		}
-		next := false
+		next, urlVars := false, false
 		for _, o := range opts {
 			output := o.is("-o", "--output")
 			switch {
 			case o.is("--output-dir") && !output:
 				dirs = append(dirs, o.val)
 			case output:
-				targets = append(targets, a.substOutput(o)...)
 				outs = append(outs, reCurlGlobRef.ReplaceAllString(o.val, "*")) // #1 is a part of the URL's glob
 				if o.is("--output-dir") {
 					dirs = append(dirs, o.val)
 				}
 			case o.is("-D", "-c", "--dump-header", "--cookie-jar", "--trace", "--trace-ascii", "--stderr", "--etag-save", "--hsts",
 				"--alt-svc", "--libcurl", "--ssl-sessions"):
-				addOpt(o)
+				add(o.val)
 			case o.is("-w", "--write-out"):
-				for _, m := range reCurlWriteOut.FindAllStringSubmatch(o.val, -1) {
+				format := o.val
+				if f, at := strings.CutPrefix(format, "@"); at && isStdin(f) {
+					format = strings.Join(input, "\n")
+				}
+				for _, m := range reCurlWriteOut.FindAllStringSubmatch(format, -1) {
 					add(m[1])
 				}
 			case o.name == "--url":
+				if f, at := strings.CutPrefix(o.val, "@"); at { // a list of URLs, each saved under its own name
+					byURL = true
+					if isStdin(f) {
+						words = append(words, strings.Fields(strings.Join(input, "\n"))...)
+					}
+					continue
+				}
 				words = append(words, o.val)
+				urlVars = urlVars || (o.vars && strings.Contains(o.val, "{{"))
 				continue
 			case o.is("-O", "-J", "--remote-name", "--remote-name-all", "--remote-header-name"):
 				byURL = true
@@ -2002,6 +2037,9 @@ func (a *Analyzer) downloadTargets(name string, args []string, stdin stdinChanne
 			if o.vars && strings.Contains(o.val, "{{") {
 				return nil, false
 			}
+		}
+		if byURL && urlVars {
+			return nil, false
 		}
 		if next && len(dirs) > 0 { // each --next part has its own output directory, or none
 			dirs = append(dirs, "")
@@ -2020,10 +2058,12 @@ func (a *Analyzer) downloadTargets(name string, args []string, stdin stdinChanne
 		for _, o := range opts {
 			switch {
 			case o.is("-O", "--output-document"):
-				addOpt(o)
+				add(o.val)
 				byURL = byURL && o.unsure
+			case o.is("-i", "--input-file") && isStdin(o.val):
+				words = append(words, strings.Fields(strings.Join(input, "\n"))...)
 			case o.is("-o", "-a", "--output-file", "--append-output", "--save-cookies", "--hsts-file", "--warc-file", "--rejected-log"):
-				addOpt(o)
+				add(o.val)
 			case o.is("-P", "--directory-prefix"):
 				dirs = append(dirs, o.val)
 			case o.is("--default-page"):
@@ -2064,26 +2104,155 @@ func (a *Analyzer) downloadTargets(name string, args []string, stdin stdinChanne
 	return targets, true
 }
 
-// substOutput is the redirect-by-substitution check of script() for an output option: the analyzer cuts an unquoted
-// substitution out of its word, so the command text is read for one after o's value that spells a protected name.
-func (a *Analyzer) substOutput(o downloadOpt) []string {
-	re, err := regexp.Compile(regexp.QuoteMeta(strings.TrimLeft(o.name, "-")) + `[\s=]*(` +
-		regexp.QuoteMeta(strings.TrimSuffix(o.val, "$SUB")) + `\$\([^)]*)`)
-	if err != nil { // a value that is not UTF-8
-		return nil
-	}
-	var out []string
-	for _, m := range re.FindAllStringSubmatch(a.text, -1) {
-		if PersistCode(m[1]) {
-			out = append(out, m[1])
+// rawDownloadWords lists the arguments of every name command in the raw command text, quotes dropped and each
+// substitution kept whole in its word: the analyzer cuts an unquoted one out, with the text after it.
+func rawDownloadWords(text, name string) [][]string {
+	var out [][]string
+	for i := 0; i < len(text); {
+		k := strings.Index(text[i:], name)
+		if k < 0 {
+			break
+		}
+		start := i + k
+		i = start + len(name)
+		if i < len(text) && isSpaceAt(text, i) && (start == 0 || strings.IndexByte(" \t\n;|&(/`'\"", text[start-1]) >= 0) {
+			out = append(out, rawWords(text[i:]))
 		}
 	}
 	return out
 }
 
+// rawWords splits the rest of one simple command into words.
+func rawWords(s string) []string {
+	var words []string
+	var cur strings.Builder
+	in := false
+	end := func() {
+		if in {
+			words = append(words, cur.String())
+		}
+		cur.Reset()
+		in = false
+	}
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '\\' && i+1 < len(s):
+			if i++; s[i] != '\n' {
+				cur.WriteByte(s[i])
+				in = true
+			}
+		case c == '\'' || c == '"':
+			in = true
+			j := i + 1
+			for ; j < len(s) && s[j] != c; j++ {
+				if c == '"' && s[j] == '\\' && j+1 < len(s) {
+					j++
+				}
+				cur.WriteByte(s[j])
+			}
+			i = j
+		case strings.HasPrefix(s[i:], "$("):
+			j, depth := i+2, 1
+			for ; j < len(s) && depth > 0; j++ {
+				switch s[j] {
+				case '(':
+					depth++
+				case ')':
+					depth--
+				}
+			}
+			cur.WriteString(s[i:j])
+			i, in = j-1, true
+		case c == '`':
+			j := len(s)
+			if k := strings.IndexByte(s[i+1:], '`'); k >= 0 {
+				j = i + k + 2
+			}
+			cur.WriteString(s[i:j])
+			i, in = j-1, true
+		case c == '&' && i > 0 && (s[i-1] == '>' || s[i-1] == '<'), c == '&' && strings.HasPrefix(s[i:], "&>"), c == '>', c == '<':
+			end()
+		case strings.IndexByte(";|&)\n", c) >= 0:
+			end()
+			return words
+		case isSpaceAt(s, i):
+			end()
+		default:
+			cur.WriteByte(c)
+			in = true
+		}
+	}
+	end()
+	return words
+}
+
+// hasSubst reports a command substitution in raw shell text.
+func hasSubst(s string) bool { return strings.Contains(s, "$(") || strings.Contains(s, "`") }
+
+// splitVars replaces each argument that is a known variable holding options by the words the shell makes of it.
+func (a *Analyzer) splitVars(args []string) []string {
+	var out []string
+	for _, w := range args {
+		v := w
+		if strings.HasPrefix(w, "$") {
+			v = substVars(w, a.vars)
+		}
+		if v != w && strings.Contains(" "+v, " -") {
+			out = append(out, strings.Fields(v)...)
+		} else {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// curlGlob expands the {a,b} groups of a curl URL, also those with one entry. ok is false when there are too many.
+func curlGlob(u string) (out []string, ok bool) {
+	out = []string{""}
+	for {
+		i := strings.IndexByte(u, '{')
+		j := -1
+		if i >= 0 {
+			j = strings.IndexByte(u[i:], '}')
+		}
+		if j < 0 {
+			break
+		}
+		var next []string
+		for _, o := range out {
+			for _, alt := range strings.Split(u[i+1:i+j], ",") {
+				next = append(next, o+u[:i]+alt)
+			}
+		}
+		if out, u = next, u[i+j+1:]; len(out) > 1024 {
+			return nil, false
+		}
+	}
+	for i := range out {
+		out[i] += u
+	}
+	return out, true
+}
+
 // urlFileNames lists the names a download of u gets on disk: the last part of its path, and with tree (wget's directory
 // options) the host and path with any number of leading directories cut.
 func urlFileNames(tool, u string, tree bool) []string {
+	if tool == "curl" && strings.Contains(u, "{") && !strings.Contains(u, "${") && !hasSubst(u) {
+		urls, ok := curlGlob(u)
+		if !ok {
+			return []string{"$" + u} // persistHit reads a word with an expansion for the protected names in it
+		}
+		var out []string
+		for _, x := range urls {
+			out = append(out, urlFileNames(tool, strings.ReplaceAll(x, "{", ""), tree)...)
+		}
+		return out
+	}
+	if i := strings.IndexAny(u, "$`"); i >= 0 && hasSubst(u[i:]) && !strings.ContainsAny(u[:i], "?#") {
+		if strings.LastIndexByte(u, '/') < strings.LastIndexAny(u, ")`") { // the substitution is in the last part
+			return []string{u[strings.LastIndexByte(u[:i], '/')+1:]}
+		}
+	}
 	if i := strings.IndexByte(u, '#'); i >= 0 {
 		u = u[:i]
 	}
@@ -2097,7 +2266,7 @@ func urlFileNames(tool, u string, tree bool) []string {
 		u = u[i+3:]
 	}
 	if tool == "curl" {
-		u = strings.TrimRight(u, "/")
+		u = path.Clean(u) // curl resolves the dot segments, and takes the last part that is not empty
 	} else if dec, err := url.PathUnescape(u); err == nil { // wget decodes the name
 		u = dec
 	}
@@ -2123,10 +2292,21 @@ func (a *Analyzer) persistDownload(name string, args []string, stdin stdinChanne
 	if _, ok := downloadTools[name]; !ok {
 		return nil
 	}
-	targets, ok := a.downloadTargets(name, args, stdin)
+	targets, ok := a.downloadTargets(name, a.splitVars(args), stdin)
 	if !ok {
-		return blockf("`" + name + "` with an output name built from its variables, which cannot be checked against the protected " +
-			"config/init files; write the name out")
+		return blockf("`" + name + "` with an output name from its variables or from stdin settings, which cannot be checked against " +
+			"the protected config/init files; write the name out as an option")
+	}
+	for _, words := range rawDownloadWords(a.text, name) {
+		if !anyOf(words, hasSubst) {
+			continue
+		}
+		raw, _ := a.downloadTargets(name, words, stdinChannel{})
+		for _, t := range raw { // a substitution that spells a protected name, also together with the text around it
+			if hasSubst(t) && (PersistCode(t) || PersistCode(strings.NewReplacer(")", "", "`", "").Replace(t))) {
+				return blockf("`" + name + "` downloading onto a path built by a substitution that names a protected config/init file: " + persistWhy)
+			}
+		}
 	}
 	for _, t := range targets {
 		if a.persistHit(t, false, true) {
