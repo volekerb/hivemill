@@ -2303,6 +2303,38 @@ func urlFileNames(tool, u string, tree bool) []string {
 	return out
 }
 
+// ordinaryVarPath reports an absolute download target with an expansion we cannot resolve whose fixed leading directory
+// is an ordinary folder: not protected, and with no protected file below it (as the home and ~/.config have).
+func (a *Analyzer) ordinaryVarPath(t string) bool {
+	i := strings.IndexAny(t, "$`")
+	if i < 0 || !strings.HasPrefix(t, "/") || a.Role == retroRole || strings.Contains(t, "~") || strings.Contains(t, "HOME") || PersistCode(t) {
+		return false
+	}
+	dir := t[:strings.LastIndexByte(t[:i], '/')+1]
+	if hasGlob(dir) || strings.Contains(dir, "{") {
+		return false
+	}
+	real := pyRealpath(dir)
+	parts := strings.FieldsFunc(t+"/"+real, func(r rune) bool { return strings.ContainsRune("/{},", r) })
+	if containsStr(parts, "..") || containsStr(parts, ".git") {
+		return false
+	}
+	h := mustHost()
+	for _, d := range []string{pyNormpath(dir), real} {
+		for f := range h.persistFiles {
+			if Under(f, d) {
+				return false
+			}
+		}
+		for _, tree := range h.persistTrees {
+			if Under(tree, d) {
+				return false
+			}
+		}
+	}
+	return !persistPath(dir+"config", false, !a.noPush()) // inside a protected folder, or a bare repository
+}
+
 // persistDownload (T-2496, T-0337) checks the files curl and wget write against the protected config/init files: the
 // output options, and the URL's own name in the directory the download lands in.
 func (a *Analyzer) persistDownload(name string, args []string, stdin stdinChannel) error {
@@ -2327,7 +2359,7 @@ func (a *Analyzer) persistDownload(name string, args []string, stdin stdinChanne
 		}
 	}
 	for _, t := range targets {
-		if a.persistHit(t, false, true) {
+		if !a.ordinaryVarPath(t) && a.persistHit(t, false, true) {
 			return blockf("`" + name + "` downloading onto a protected config/init file: " + persistWhy)
 		}
 	}

