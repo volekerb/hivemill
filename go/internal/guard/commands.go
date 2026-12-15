@@ -696,7 +696,7 @@ func (a *Analyzer) cmd(words []string, depth int, piped, inLoose bool, hstrs, en
 			return err
 		}
 	}
-	if err := a.gitPinAliasSource(assigns, words); err != nil { // T-1015
+	if err := a.gitPinAliasSource(assigns, words, a.activeStdin(stdin, piped, hstrs)); err != nil { // T-1015
 		return err
 	}
 	if len(words) == 0 {
@@ -1179,7 +1179,11 @@ func (a *Analyzer) loose(rest []string, depth int, envAssigns []string, stdin *s
 				env = append(env, x)
 			}
 		}
-		if err := a.cmd(rest[k:], depth, false, true, nil, env, stdin); err != nil {
+		outer := a.inGitAlias
+		a.inGitAlias = outer && (argsFrom < 0 || k < argsFrom) // T-1015: an argument of a known command runs nothing
+		err := a.cmd(rest[k:], depth, false, true, nil, env, stdin)
+		a.inGitAlias = outer
+		if err != nil {
 			return err
 		}
 	}

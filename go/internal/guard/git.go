@@ -726,7 +726,7 @@ func (a *Analyzer) gitPersist(rest []string, depth int) error {
 	}
 	for _, al := range aliases {
 		var used []string
-		if i < len(rest) && rest[i] == al.name {
+		if i < len(rest) && strings.EqualFold(rest[i], al.name) { // git ignores the case of an alias name
 			used = rest[i+1:]
 		}
 		if strings.HasPrefix(al.body, "!") {
@@ -734,12 +734,18 @@ func (a *Analyzer) gitPersist(rest []string, depth int) error {
 			for _, u := range used {
 				parts = append(parts, shlex.Quote(u))
 			}
-			outer := a.inGitAlias
-			a.inGitAlias = true
-			err := a.script(strings.Join(parts, " "), depth+1)
-			a.inGitAlias = outer
-			if err != nil {
-				return err
+			bodies := []string{strings.Join(parts, " ")}
+			if len(used) > 0 && rest[i] != al.name { // only the case differs: the body alone stays checked too
+				bodies = append(bodies, al.body[1:])
+			}
+			for _, b := range bodies {
+				outer := a.inGitAlias
+				a.inGitAlias = true
+				err := a.script(b, depth+1)
+				a.inGitAlias = outer
+				if err != nil {
+					return err
+				}
 			}
 			continue
 		}
@@ -979,6 +985,9 @@ func (a *Analyzer) gitRunners(rest []string, depth int) error {
 	}
 	if i >= len(rest) {
 		return nil
+	}
+	if err := a.gitPinAliasRun(rest, i, depth); err != nil {
+		return err
 	}
 	sub, args := rest[i], rest[i+1:]
 	switch sub {
@@ -1265,7 +1274,13 @@ func (a *Analyzer) gitPinAliasReadable(cfg string) error {
 		if gitPinNamedVar(shellBody) {
 			return blockf("git -c alias.<x>=!... with a variable in the body: " + gitPinAliasAdvice)
 		}
+		if strings.Contains(shellBody, "$") && !singleQuotedOnce(a.text, cfg) {
+			return blockf("git -c alias.<x>=!... with a parameter outside single quotes: " + gitPinAliasAdvice)
+		}
 		return nil
+	}
+	if strings.Contains(body, `\`) && strings.Contains(body, `"`) { // git and shlex split these differently
+		return blockf("git -c alias.<x> with a backslash and double quotes in the body: " + gitPinAliasAdvice)
 	}
 	words, err := shlex.Split(body)
 	if err != nil {
@@ -1281,7 +1296,68 @@ func (a *Analyzer) gitPinAliasReadable(cfg string) error {
 			}
 		}
 	}
+	for i := 0; i < len(words) && strings.HasPrefix(words[i], "-"); i++ {
+		if reGitAliasAssign.MatchString(gitPinConfigValue(words[i], words, i)) {
+			return blockf("git -c alias.<x> whose body sets another alias: " + gitPinAliasAdvice)
+		}
+		if in(GitValueOpts, words[i]) {
+			i++
+		}
+	}
 	return a.gitPushPin(words) // git runs the body as its own arguments: the same options and subcommands refuse
+}
+
+// gitPinAliasRun checks the command git runs for a `-c` alias (T-1015): the body with the arguments given after the
+// alias name, under the push pin and the runner check. sub is the index of the subcommand in rest. A `!` body is
+// gitPersist's; an alias that leads to another alias of the same command is refused.
+func (a *Analyzer) gitPinAliasRun(rest []string, sub, depth int) error {
+	bodies := map[string]string{}
+	for i := 0; i < sub; i++ {
+		if cfg := gitPinConfigValue(rest[i], rest, i); reGitAliasAssign.MatchString(cfg) {
+			key, body, _ := strings.Cut(cfg, "=")
+			bodies[strings.ToLower(key[strings.IndexByte(key, '.')+1:])] = body
+		}
+		if in(GitValueOpts, rest[i]) {
+			i++
+		}
+	}
+	body, ok := bodies[strings.ToLower(rest[sub])]
+	if !ok || strings.HasPrefix(body, "!") {
+		return nil
+	}
+	words, err := shlex.Split(body)
+	if err != nil {
+		return blockf("cannot parse git alias (" + err.Error() + ")")
+	}
+	words = append(words, rest[sub+1:]...)
+	i := 0
+	for i < len(words) && strings.HasPrefix(words[i], "-") {
+		if in(GitValueOpts, words[i]) {
+			i++
+		}
+		i++
+	}
+	if i < len(words) {
+		if _, chained := bodies[strings.ToLower(words[i])]; chained {
+			return blockf("git -c alias.<x> whose body runs an alias: " + gitPinAliasAdvice)
+		}
+	}
+	if err := a.gitPushPin(words); err != nil {
+		return err
+	}
+	return a.gitRunners(words, depth)
+}
+
+// singleQuotedOnce reports whether text holds s once, as a whole single-quoted word, with nothing before it (a double
+// quote, backslash, backtick, comment, `$'` or here-document) that could put those quotes inside another context: the
+// shell then expands nothing in s.
+func singleQuotedOnce(text, s string) bool {
+	j := strings.Index(text, "'"+s+"'")
+	if j < 0 || strings.Count(text, s) != 1 || strings.Contains(s, "'") {
+		return false
+	}
+	pre := text[:j]
+	return strings.Count(pre, "'")%2 == 0 && !strings.ContainsAny(pre, "\"\\`#$") && !strings.Contains(pre, "<<")
 }
 
 // gitPinNamedVar reports a `$NAME` or `${...}` in a shell alias body. The quoting is gone, so it may be the outer
@@ -1298,8 +1374,8 @@ func gitPinNamedVar(body string) bool {
 
 // gitPinAliasSource refuses, for coders, the two alias forms gitPushPin does not see in git's own words (T-1015): an
 // alias set through git's config environment variables, and a shell or interpreter in an alias body that takes its
-// program from stdin.
-func (a *Analyzer) gitPinAliasSource(assigns, words []string) error {
+// program from stdin. A here-document or here-string is text the guard scans as in the plain form: it stays allowed.
+func (a *Analyzer) gitPinAliasSource(assigns, words []string, stdin stdinChannel) error {
 	if a.Role != "coder" {
 		return nil
 	}
@@ -1325,11 +1401,17 @@ func (a *Analyzer) gitPinAliasSource(assigns, words []string) error {
 			return blockf(name + " that sets, or could set, a git alias: " + gitPinAliasAdvice)
 		}
 	}
-	if a.inGitAlias && len(words) > 0 && readsProgramFromStdin(pyBasename(words[0]), words[1:]) {
+	if a.inGitAlias && len(stdin.hs) == 0 && len(words) > 0 && readsProgramFromStdin(pyBasename(words[0]), words[1:]) {
 		return blockf(pyBasename(words[0]) + " in a git alias body takes its program from stdin: " + gitPinAliasAdvice)
 	}
 	return nil
 }
+
+// reShellName matches the shells of the rePrefixRunner family (mksh, yash, ksh93, tclsh8.6).
+var reShellName = regexp.MustCompile(`^[A-Za-z0-9_.+\-]*sh[0-9.\-]*$`)
+
+// stdinPyModules are the `python -m` modules that run the code stdin holds.
+var stdinPyModules = set("code", "asyncio", "IPython", "ptpython", "bpython")
 
 // readsProgramFromStdin reports whether a shell or interpreter called with these arguments runs what stdin holds.
 func readsProgramFromStdin(name string, args []string) bool {
@@ -1338,11 +1420,32 @@ func readsProgramFromStdin(name string, args []string) bool {
 	}
 	if inlineCodeInterp(name) {
 		if strings.HasPrefix(name, "python") && len(args) > 1 && args[0] == "-m" {
-			return false
+			return in(stdinPyModules, args[1])
 		}
 		return stdinProgram(name, args)
 	}
-	if interpreterFull(name) { // php, lua, deno, bun: no operand, or `-`
+	if name == "source" || name == "." {
+		return len(args) > 0 && rePTStdinPath.MatchString(ptNormpath(args[0]))
+	}
+	if in(Awks, name) || name == "make" || name == "gmake" || name == "sed" { // an option that names the program file
+		for i, x := range args {
+			val := ""
+			switch {
+			case (x == "-f" || x == "--file" || x == "--makefile") && i+1 < len(args):
+				val = args[i+1]
+			case strings.HasPrefix(x, "--file=") || strings.HasPrefix(x, "--makefile="):
+				val = x[strings.IndexByte(x, '=')+1:]
+			case strings.HasPrefix(x, "-f"):
+				val = x[2:]
+			}
+			if val == "-" || (val != "" && rePTStdinPath.MatchString(ptNormpath(val))) {
+				return true
+			}
+		}
+		return false
+	}
+	shell := in(Shells, name) || reShellName.MatchString(name)
+	if !shell && (interpreterFull(name) || rePrefixRunner.MatchString(name)) { // no operand, or `-`
 		operand := false
 		for _, x := range args {
 			if x == "-" || rePTStdinPath.MatchString(ptNormpath(x)) {
@@ -1352,7 +1455,7 @@ func readsProgramFromStdin(name string, args []string) bool {
 		}
 		return !operand
 	}
-	if !in(Shells, name) {
+	if !shell {
 		return false
 	}
 	for i := 0; i < len(args); i++ {
