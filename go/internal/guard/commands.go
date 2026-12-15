@@ -3,6 +3,7 @@ package guard
 import (
 	"errors"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/user"
@@ -805,6 +806,9 @@ func (a *Analyzer) cmd(words []string, depth int, piped, inLoose bool, hstrs, en
 		return err
 	}
 	if err := a.persistWrite(name, rest); err != nil {
+		return err
+	}
+	if err := a.persistDownload(name, rest); err != nil {
 		return err
 	}
 	if a.noPush() {
@@ -1802,4 +1806,118 @@ func badUTF8Len(b []byte) int {
 		lo, hi = 0x80, 0xBF
 	}
 	return n
+}
+
+// The short options of curl and wget that take a value: the rest of their word is that value, not more options.
+const (
+	curlValued = "AbcCdDeEFHKmoPQrtTuUwxXyYz"
+	wgetValued = "aABDeiIlnoOPQRtTUwX"
+)
+
+var reCurlWriteOut = regexp.MustCompile(`%output\{(?:>>)?([^}]*)\}`)
+
+// shortOptAt is the index just after the first letter of letters in the bundled short options w (-sSLo), or 0.
+func shortOptAt(w, letters, valued string) int {
+	if len(w) < 2 || w[0] != '-' || w[1] == '-' {
+		return 0
+	}
+	for i := 1; i < len(w); i++ {
+		if strings.IndexByte(letters, w[i]) >= 0 {
+			return i + 1
+		}
+		if strings.IndexByte(valued, w[i]) >= 0 {
+			return 0
+		}
+	}
+	return 0
+}
+
+// downloadValues lists the values of the named options. Unlike optValues it never skips a word: the value of an option
+// it does not know can look like an option, and skipping the word after it would hide a real one.
+func downloadValues(args []string, letters, valued string, longs ...string) []string {
+	var out []string
+	for k, w := range args {
+		opt, val, eq := strings.Cut(w, "=")
+		i := shortOptAt(w, letters, valued)
+		switch {
+		case i > 0 && i < len(w):
+			out = append(out, w[i:])
+		case longOpt(opt, longs...) && eq:
+			out = append(out, val)
+		case (i > 0 || longOpt(opt, longs...)) && k+1 < len(args):
+			out = append(out, args[k+1])
+		}
+	}
+	return out
+}
+
+// persistDownload (T-2496, T-0337) checks the files curl and wget write against the protected config/init files: the
+// output options, and the URL's own name in the directory the download lands in.
+func (a *Analyzer) persistDownload(name string, args []string) error {
+	var files, dirs []string
+	byURL := false // the file takes its name from the URL
+	switch name {
+	case "curl":
+		files = downloadValues(args, "oDc", curlValued, "--output", "--dump-header", "--cookie-jar", "--trace", "--trace-ascii",
+			"--stderr", "--etag-save", "--hsts", "--alt-svc", "--libcurl")
+		for _, v := range downloadValues(args, "w", curlValued, "--write-out") {
+			for _, m := range reCurlWriteOut.FindAllStringSubmatch(v, -1) {
+				files = append(files, m[1])
+			}
+		}
+		for k, w := range args {
+			opt, val, eq := strings.Cut(w, "=")
+			if len(opt) > len("--output") && longOpt(opt, "--output-dir") { // --output itself is the file option
+				if eq {
+					dirs = append(dirs, val)
+				} else if k+1 < len(args) {
+					dirs = append(dirs, args[k+1])
+				}
+			}
+			byURL = byURL || shortOptAt(w, "OJ", curlValued) > 0 || longOpt(w, "--remote-name", "--remote-name-all", "--remote-header-name")
+		}
+	case "wget":
+		outs := downloadValues(args, "O", wgetValued, "--output-document")
+		files = append(outs, downloadValues(args, "oae", wgetValued, "--output-file", "--append-output", "--save-cookies",
+			"--execute", "--hsts-file", "--warc-file")...)
+		dirs = downloadValues(args, "P", wgetValued, "--directory-prefix")
+		byURL = len(outs) == 0
+	default:
+		return nil
+	}
+	if len(dirs) == 0 {
+		dirs = []string{"."}
+	}
+	targets := append([]string{}, files...)
+	for _, d := range dirs {
+		d = strings.TrimRight(d, "/") + "/"
+		if name == "curl" {
+			for _, f := range files {
+				targets = append(targets, d+f)
+			}
+		}
+		if !byURL {
+			continue
+		}
+		targets = append(targets, d)
+		for _, w := range args {
+			u := a.cfgExpand(substVars(w, a.vars))
+			if i := strings.IndexAny(u, "?#"); i >= 0 {
+				u = u[:i]
+			}
+			base := pyBasename(u)
+			if dec, err := url.PathUnescape(base); err == nil { // wget decodes the name
+				base = dec
+			}
+			if base != "" && (!strings.ContainsAny(base, "$`") || PersistCode(base)) {
+				targets = append(targets, d+base)
+			}
+		}
+	}
+	for _, t := range targets {
+		if a.persistHit(t, false, true) {
+			return blockf("`" + name + "` downloading onto a protected config/init file: " + persistWhy)
+		}
+	}
+	return nil
 }

