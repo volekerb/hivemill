@@ -50,6 +50,9 @@ type Analyzer struct {
 	ranFactory       bool
 	scrubWithFactory string
 	pipeSrc          string // set in script() for echo|printf|cat pipe literals (T-0882)
+
+	downloadScans     map[string]downloadScan // T-2527: the last substDownloads result of each download tool
+	downloadScanCount int                     // how many texts substDownloads scanned
 }
 
 // NewAnalyzer is a port of Analyzer.__init__.
