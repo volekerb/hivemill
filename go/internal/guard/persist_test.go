@@ -806,8 +806,13 @@ func TestDownloadExpansionBounded(t *testing.T) {
 		big := group(curlGlobMax+1, "b")
 		for _, cmd := range []string{"curl -O 'https://h/" + big + "'", "curl -O 'https://h/x/" + group(40, "b") + group(40, "b") + ".tgz'",
 			"curl --output-dir /tmp -O 'https://h/" + big + "'", "curl -O 'https://h/" + big + "/..'", "curl -O 'https://h/" + big + "/x/..'",
+			"curl -O 'https://h/" + big + "/%2e'", "curl -O 'https://h/" + big + "/x/%2E.'", "curl -O 'https://h/" + big + "//..'",
 			"curl -O 'https://h/" + group(curlGlobMax+1, ".bashrc?") + "/a'", "curl -O 'https://" + group(curlGlobMax+1, "h/.bashrc") + "'",
-			"curl -O https://h/a 'https://h/" + big + "'", "curl -o /tmp/$(date +%F) -O 'https://h/" + big + "'",
+			"curl -O https://h/a -O 'https://h/" + big + "'", "curl -o /tmp/a https://h/a -O 'https://h/" + big + "'",
+			"curl --remote-name-all https://h/a 'https://h/" + big + "'", "curl -o /tmp/a https://h/a --next -O 'https://h/" + big + "'",
+			"curl -g -O https://h/a --next -O 'https://h/" + big + "'", "curl -K /tmp/x -o /tmp/a 'https://h/" + big + "' -O https://h/a",
+			"curl -o /tmp/a 'https://h/" + big + "' -O 'https://h/" + big + "'", "curl -O --url 'https://h/" + big + "'",
+			"curl -o /tmp/$(date +%F) https://h/a -O 'https://h/" + big + "'", "curl -o /tmp/$(date +%F) -O 'https://h/" + big + "'",
 			"sh -c \"curl -O 'https://h/" + big + "'\""} {
 			c.blocked(cmd, "coder", "/tmp")
 		}
@@ -823,8 +828,16 @@ func TestDownloadExpansionBounded(t *testing.T) {
 			c.blocked("cd ~ && curl -O '"+strings.ReplaceAll(u, "{name}", ".bashrc")+"'", "coder", "/tmp")
 		}
 		c.blocked("cd ~ && curl -O 'https://h/a.tgz?q="+group(curlGlobMax+1, ".bashrc")+"'", "coder", "/tmp") // as before T-2527
-		for _, cmd := range []string{"curl 'https://h/" + big + "'", "curl -o /tmp/a 'https://h/" + big + "'", "curl -O 'https://" + big + "'"} {
+		for _, cmd := range []string{"curl 'https://h/" + big + "'", "curl -o /tmp/a 'https://h/" + big + "'", "curl -O 'https://" + big + "'",
+			"curl -o /tmp/a 'https://h/" + big + "' -O https://h/a", "curl -o /tmp/a 'https://h/" + big + "' --next -O https://h/a",
+			"curl -O https://h/a 'https://h/" + big + "'", "curl -g -O 'https://h/" + big + "'",
+			"echo 'curl -O https://h/" + big + " $(x)'; curl -o /tmp/a https://h/a"} {
 			c.allowed(cmd, "coder", "/tmp")
+		}
+		// a name in the groups is still read when they name no file
+		bashrc := group(curlGlobMax+1, ".bashrc")
+		for _, cmd := range []string{"curl -o /tmp/a 'https://h/" + bashrc + "' -O https://h/a", "curl -g -O 'https://h/" + bashrc + "'"} {
+			c.blocked("cd ~ && "+cmd, "coder", "/tmp")
 		}
 	})
 
