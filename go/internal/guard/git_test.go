@@ -943,7 +943,37 @@ func TestGitPushPinAliasUnreadable(t *testing.T) {
 		"git -c 'alias.x=!python3 -m code' x < f",
 		"git -c 'alias.x=!timeout 5 sh' x < f",
 		"git -c 'alias.x=!sh <<EOF\ngit push origin main\nEOF\n' x",
+		// T-1015: a backtick body, a script file, aliases handed to inner git commands, included config
+		"git -c \"alias.x=!echo `cat f`\" x",
+		"echo 'alias.x=!git log $1'; sh e.sh '; git push origin main'",
+		"git -c alias.y=subtree rebase -x 'git y push origin main' HEAD~1",
+		"git -c alias.y=subtree submodule foreach 'git Y push origin main'",
+		"git -c alias.y=subtree -c 'alias.x=!git y push origin main' x",
+		"git -c 'alias.x=bisect run sh' x < f",
+		"git -c 'alias.x=rebase -x sh' x < f",
+		"GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=include.path GIT_CONFIG_VALUE_0=/tmp/c git x origin main",
+		"GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=includeIf.onbranch:m.path GIT_CONFIG_VALUE_0=/tmp/c git x origin main",
+		"GIT_CONFIG_PARAMETERS=\"'include.path=/tmp/c'\" git x origin main",
+		"export GIT_CONFIG_{COUNT=1,KEY_0=alias.x,VALUE_0=push}; git x origin main",
+		"export \"$N=alias.x\"; git x origin main",
+		"printf -v GIT_CONFIG_KEY_0 alias.x; export GIT_CONFIG_KEY_0; git x origin main",
+		"read GIT_CONFIG_KEY_0 < f; export GIT_CONFIG_KEY_0; git x origin main",
+		// T-1015: more ways for a body to run what stdin holds
+		"git -c 'alias.x=!make -sf -' x < f",
+		"git -c 'alias.x=!sed -nf - f' x < f",
+		"git -c 'alias.x=!gawk -E -' x < f",
+		"git -c 'alias.x=!sh <<EOF 0<&3\ngit status\nEOF\n' x 3< f",
+		"git -c 'alias.x=!xargs env' x < f",
+		"git -c 'alias.x=!xargs -n 4 nice -n 5' x < f",
+		"git -c 'alias.x=!at now' x < f",
+		"git -c 'alias.x=!parallel' x < f",
+		"git -c 'alias.x=!ed' x < f",
+		"git -c 'alias.x=!python3 -i ok.py' x < f",
+		"git -c 'alias.x=!lua -i ok.lua' x < f",
+		"git -c 'alias.x=!python3 -m pdb ok.py' x < f",
 	}
+	writeFile(t, f.wt, "e.sh", "git -c \"alias.x=!git log $1\" x\n")
+	writeFile(t, f.wt, "ok.sh", "git status\n")
 	for _, cmd := range refused {
 		f.blocked(t, cmd, f.wt, "coder")
 	}
@@ -964,6 +994,12 @@ func TestGitPushPinAliasUnreadable(t *testing.T) {
 		"git -c 'alias.x=submodule status' x",
 		"git -c 'alias.x=submodule foreach' x git status",
 		"git -c 'alias.x=-c core.pager=cat log' x",
+		"git -c 'alias.x=!./ok.sh' x",
+		"git -c 'alias.x=!sh ok.sh' x",
+		"git -c 'alias.x=!sed -n 1p f' x",
+		"git -c 'alias.x=!git ls-files | xargs env LC_ALL=C wc -l' x",
+		"git -c alias.y=status rebase -x 'git log' HEAD~1",
+		"export \"$N=1\"; git status",
 		"git -c core.abbrev=$N log",
 		"git -c user.name=\"$N\" commit -m x",
 		"GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.pager GIT_CONFIG_VALUE_0=cat git log",

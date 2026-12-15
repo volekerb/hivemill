@@ -49,8 +49,10 @@ type Analyzer struct {
 	text             string
 	ranFactory       bool
 	scrubWithFactory string
-	pipeSrc          string // set in script() for echo|printf|cat pipe literals (T-0882)
-	inGitAlias       bool   // script() is scanning the shell body of a `git -c` alias (T-1015)
+	pipeSrc          string              // set in script() for echo|printf|cat pipe literals (T-0882)
+	inGitAlias       bool                // script() is scanning the shell body of a `git -c` alias (T-1015)
+	inFile           bool                // script() is scanning a script file, not the text of the call (T-1015)
+	gitAliases       map[string]struct{} // lower-case aliases an enclosing git command sets with `-c` (T-1015)
 }
 
 // NewAnalyzer is a port of Analyzer.__init__.
@@ -359,7 +361,8 @@ func (a *Analyzer) script(text string, depth int) error {
 		target string
 	}
 	var reds []red
-	hds := map[int][]string{} // T-0882: heredoc bodies join the here-string stdin channel
+	hds := map[int][]string{}  // T-0882: heredoc bodies join the here-string stdin channel
+	replaced := map[int]bool{} // T-1015: an input redirect after the here-string or heredoc of that command
 	slotPop := 0
 	var stack []pcmd
 	assignOrReserved := func(w string) bool { return IsAssign(w) || in(Reserved, w) }
@@ -413,6 +416,9 @@ func (a *Analyzer) script(text string, depth int) error {
 			continue
 		}
 		if (strings.Contains(tok, "<") || strings.Contains(tok, ">")) && !strings.Contains(tok, "(") {
+			if strings.Contains(tok, "<") && !strings.HasPrefix(tok, "<<") && len(hs)+len(hds[len(cmds)]) > 0 {
+				replaced[len(cmds)] = true
+			}
 			if hasNxt && !IsPunct(nxt) {
 				if tok == "<<<" {
 					hs = append(hs[:len(hs):len(hs)], nxt)
@@ -511,7 +517,7 @@ func (a *Analyzer) script(text string, depth int) error {
 		}
 		a.pipeSrc = pipeSrc
 		stdinHS := append(append([]string{}, c.hs...), hds[n]...)
-		chin := &stdinChannel{piped: c.piped, hs: stdinHS, pipe: pipeSrc}
+		chin := &stdinChannel{piped: c.piped, hs: stdinHS, pipe: pipeSrc, replaced: replaced[n]}
 		if err := a.soft(a.cmd(c.words, depth, c.piped, false, c.hs, nil, chin)); err != nil {
 			return err
 		}

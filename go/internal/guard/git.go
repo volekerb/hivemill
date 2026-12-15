@@ -741,7 +741,9 @@ func (a *Analyzer) gitPersist(rest []string, depth int) error {
 			for _, b := range bodies {
 				outer := a.inGitAlias
 				a.inGitAlias = true
+				restore := a.gitPinCarryAliases(rest[:min(i, len(rest))])
 				err := a.script(b, depth+1)
+				restore()
 				a.inGitAlias = outer
 				if err != nil {
 					return err
@@ -989,6 +991,7 @@ func (a *Analyzer) gitRunners(rest []string, depth int) error {
 	if err := a.gitPinAliasRun(rest, i, depth); err != nil {
 		return err
 	}
+	defer a.gitPinCarryAliases(rest[:i])()
 	sub, args := rest[i], rest[i+1:]
 	switch sub {
 	case "submodule", "bisect":
@@ -1274,7 +1277,7 @@ func (a *Analyzer) gitPinAliasReadable(cfg string) error {
 		if gitPinNamedVar(shellBody) {
 			return blockf("git -c alias.<x>=!... with a variable in the body: " + gitPinAliasAdvice)
 		}
-		if strings.Contains(shellBody, "$") && !singleQuotedOnce(a.text, cfg) {
+		if strings.ContainsAny(shellBody, "$`") && (a.inFile || !singleQuotedOnce(a.text, cfg)) { // a.text is not the file
 			return blockf("git -c alias.<x>=!... with a parameter outside single quotes: " + gitPinAliasAdvice)
 		}
 		return nil
@@ -1311,17 +1314,12 @@ func (a *Analyzer) gitPinAliasReadable(cfg string) error {
 // alias name, under the push pin and the runner check. sub is the index of the subcommand in rest. A `!` body is
 // gitPersist's; an alias that leads to another alias of the same command is refused.
 func (a *Analyzer) gitPinAliasRun(rest []string, sub, depth int) error {
-	bodies := map[string]string{}
-	for i := 0; i < sub; i++ {
-		if cfg := gitPinConfigValue(rest[i], rest, i); reGitAliasAssign.MatchString(cfg) {
-			key, body, _ := strings.Cut(cfg, "=")
-			bodies[strings.ToLower(key[strings.IndexByte(key, '.')+1:])] = body
-		}
-		if in(GitValueOpts, rest[i]) {
-			i++
-		}
+	name := strings.ToLower(rest[sub])
+	if in(a.gitAliases, name) { // git hands its `-c` settings to the git commands it starts
+		return blockf("git " + rest[sub] + " runs an alias an outer git command sets: " + gitPinAliasAdvice)
 	}
-	body, ok := bodies[strings.ToLower(rest[sub])]
+	bodies := gitPinAliasBodies(rest[:sub])
+	body, ok := bodies[name]
 	if !ok || strings.HasPrefix(body, "!") {
 		return nil
 	}
@@ -1345,7 +1343,43 @@ func (a *Analyzer) gitPinAliasRun(rest []string, sub, depth int) error {
 	if err := a.gitPushPin(words); err != nil {
 		return err
 	}
-	return a.gitRunners(words, depth)
+	outer := a.inGitAlias
+	a.inGitAlias = true // a command the body hands to a git runner is part of the alias
+	err = a.gitRunners(words, depth)
+	a.inGitAlias = outer
+	return err
+}
+
+// gitPinAliasBodies maps each alias the `-c` options in opts set, in lower case, to its body.
+func gitPinAliasBodies(opts []string) map[string]string {
+	bodies := map[string]string{}
+	for i := 0; i < len(opts); i++ {
+		if cfg := gitPinConfigValue(opts[i], opts, i); reGitAliasAssign.MatchString(cfg) {
+			key, body, _ := strings.Cut(cfg, "=")
+			bodies[strings.ToLower(key[strings.IndexByte(key, '.')+1:])] = body
+		}
+		if in(GitValueOpts, opts[i]) {
+			i++
+		}
+	}
+	return bodies
+}
+
+// gitPinCarryAliases adds the aliases opts set to those known to the git commands this one starts, and returns the
+// call that takes them off again.
+func (a *Analyzer) gitPinCarryAliases(opts []string) func() {
+	outer := a.gitAliases
+	if bodies := gitPinAliasBodies(opts); a.Role == "coder" && len(bodies) > 0 {
+		names := set()
+		for n := range outer {
+			names[n] = struct{}{}
+		}
+		for n := range bodies {
+			names[n] = struct{}{}
+		}
+		a.gitAliases = names
+	}
+	return func() { a.gitAliases = outer }
 }
 
 // singleQuotedOnce reports whether text holds s once, as a whole single-quoted word, with nothing before it (a double
@@ -1383,25 +1417,36 @@ func (a *Analyzer) gitPinAliasSource(assigns, words []string, stdin stdinChannel
 	if len(words) > 0 && in(Declarers, pyBasename(words[0])) {
 		names = append(names, words[1:]...)
 	}
+	if len(words) > 0 && in(gitPinVarSetters, words[0]) { // these set a variable from a value the guard does not follow
+		for _, x := range words[1:] {
+			if strings.HasPrefix(x, "GIT_CONFIG_KEY_") || strings.HasPrefix(x, "GIT_CONFIG_PARAMETERS") {
+				return blockf(words[0] + " " + x + " could set a git alias: " + gitPinAliasAdvice)
+			}
+		}
+	}
 	for _, x := range names {
 		name, val, ok := strings.Cut(x, "=")
 		if !ok {
 			continue
 		}
 		name, appended := strings.CutSuffix(name, "+")
+		loadsAlias := reGitAliasAssign.MatchString(val) || strings.HasPrefix(strings.ToLower(val), "include")
 		hidden := false
 		switch {
+		case strings.ContainsAny(name, "$`{"): // export "$N=..." and brace words that build the name
+			hidden = strings.Contains(name, "GIT_CONFIG") || loadsAlias || gitPinKeyHidden(val)
 		case strings.HasPrefix(name, "GIT_CONFIG_KEY_"):
-			hidden = appended || gitPinKeyHidden(val) || reGitAliasAssign.MatchString(val)
+			hidden = appended || gitPinKeyHidden(val) || loadsAlias
 		case name == "GIT_CONFIG_PARAMETERS":
-			plain := strings.NewReplacer("'", "", `"`, "", `\`, "").Replace(val)
-			hidden = appended || strings.ContainsAny(val, "$`{") || strings.Contains(strings.ToLower(plain), "alias.")
+			plain := strings.ToLower(strings.NewReplacer("'", "", `"`, "", `\`, "").Replace(val))
+			hidden = appended || strings.ContainsAny(val, "$`{") || strings.Contains(plain, "alias.") ||
+				strings.Contains(plain, "include.") || strings.Contains(plain, "includeif.")
 		}
 		if hidden {
 			return blockf(name + " that sets, or could set, a git alias: " + gitPinAliasAdvice)
 		}
 	}
-	if a.inGitAlias && len(stdin.hs) == 0 && len(words) > 0 && readsProgramFromStdin(pyBasename(words[0]), words[1:]) {
+	if a.inGitAlias && (len(stdin.hs) == 0 || stdin.replaced) && len(words) > 0 && readsProgramFromStdin(pyBasename(words[0]), words[1:]) {
 		return blockf(pyBasename(words[0]) + " in a git alias body takes its program from stdin: " + gitPinAliasAdvice)
 	}
 	return nil
@@ -1410,13 +1455,91 @@ func (a *Analyzer) gitPinAliasSource(assigns, words []string, stdin stdinChannel
 // reShellName matches the shells of the rePrefixRunner family (mksh, yash, ksh93, tclsh8.6).
 var reShellName = regexp.MustCompile(`^[A-Za-z0-9_.+\-]*sh[0-9.\-]*$`)
 
+// reScriptFileName matches a script file (build.sh, x.bash), which is not a shell.
+var reScriptFileName = regexp.MustCompile(`\.[a-z]*sh$`)
+
 // stdinPyModules are the `python -m` modules that run the code stdin holds.
-var stdinPyModules = set("code", "asyncio", "IPython", "ptpython", "bpython")
+var stdinPyModules = set("code", "asyncio", "IPython", "ptpython", "bpython", "pdb")
+
+// stdinRunners run each line of stdin as a command, or an editor script that can.
+var stdinRunners = set("at", "batch", "ed", "ex")
+
+// gitPinVarSetters set the variable a later word names.
+var gitPinVarSetters = set("read", "printf", "mapfile", "readarray", "for", "select")
+
+// xargsPassOn are the commands that run their own first argument: after xargs that argument can come from stdin.
+var xargsPassOn = set("env", "nice", "nohup", "timeout", "command", "exec", "setsid", "stdbuf", "ionice", "time", "heavy")
+
+// xargsRunsStdin reports whether the command xargs starts is only a wrapper, so that stdin names the real command.
+func xargsRunsStdin(args []string) bool {
+	for i, x := range args {
+		if !in(xargsPassOn, pyBasename(x)) {
+			continue
+		}
+		for _, y := range args[i+1:] {
+			if !strings.HasPrefix(y, "-") && !IsAssign(y) && !isDurationWord(y) && !in(xargsPassOn, pyBasename(y)) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// programFileOpt is the value of the option x when it names the program file: -f, also at the end of a cluster of
+// short options, --file or --makefile (and -E or --exec for awk). next is the word after it.
+func programFileOpt(x, next string, awk bool) string {
+	if strings.HasPrefix(x, "--") {
+		opt, val, hasVal := strings.Cut(x, "=")
+		if opt != "--file" && opt != "--makefile" && !(awk && opt == "--exec") {
+			return ""
+		}
+		if hasVal {
+			return val
+		}
+		return next
+	}
+	letters := "f"
+	if awk {
+		letters = "fE"
+	}
+	k := strings.IndexAny(x, letters)
+	if !strings.HasPrefix(x, "-") || k < 0 {
+		return ""
+	}
+	if k+1 < len(x) {
+		return x[k+1:]
+	}
+	return next
+}
 
 // readsProgramFromStdin reports whether a shell or interpreter called with these arguments runs what stdin holds.
 func readsProgramFromStdin(name string, args []string) bool {
 	if len(args) == 1 && (args[0] == "--version" || args[0] == "--help") {
 		return false
+	}
+	if reScriptFileName.MatchString(name) {
+		return false
+	}
+	if in(stdinRunners, name) {
+		return true
+	}
+	if name == "parallel" {
+		return allOf(args, func(x string) bool { return strings.HasPrefix(x, "-") || isDurationWord(x) })
+	}
+	if name == "xargs" {
+		return xargsRunsStdin(args)
+	}
+	if strings.HasPrefix(name, "python") || strings.HasPrefix(name, "pypy") || strings.HasPrefix(name, "lua") ||
+		strings.HasPrefix(name, "node") { // -i: after the script, or instead of it, stdin is read as code
+		for _, x := range args {
+			if x == "--interactive" || dashLetters(x, "i") {
+				return true
+			}
+			if !strings.HasPrefix(x, "-") {
+				break
+			}
+		}
 	}
 	if inlineCodeInterp(name) {
 		if strings.HasPrefix(name, "python") && len(args) > 1 && args[0] == "-m" {
@@ -1429,15 +1552,11 @@ func readsProgramFromStdin(name string, args []string) bool {
 	}
 	if in(Awks, name) || name == "make" || name == "gmake" || name == "sed" { // an option that names the program file
 		for i, x := range args {
-			val := ""
-			switch {
-			case (x == "-f" || x == "--file" || x == "--makefile") && i+1 < len(args):
-				val = args[i+1]
-			case strings.HasPrefix(x, "--file=") || strings.HasPrefix(x, "--makefile="):
-				val = x[strings.IndexByte(x, '=')+1:]
-			case strings.HasPrefix(x, "-f"):
-				val = x[2:]
+			next := ""
+			if i+1 < len(args) {
+				next = args[i+1]
 			}
+			val := programFileOpt(x, next, in(Awks, name))
 			if val == "-" || (val != "" && rePTStdinPath.MatchString(ptNormpath(val))) {
 				return true
 			}

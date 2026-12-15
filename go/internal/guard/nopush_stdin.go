@@ -14,6 +14,8 @@ type stdinChannel struct {
 	piped bool
 	hs    []string
 	pipe  string
+	// replaced: an input redirect follows the here-string or heredoc, so the command may not read hs (T-1015)
+	replaced bool
 }
 
 func (a *Analyzer) activeStdin(stdin *stdinChannel, piped bool, hstrs []string) stdinChannel {

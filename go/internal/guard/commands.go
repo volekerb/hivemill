@@ -1475,6 +1475,15 @@ func (a *Analyzer) read(path string) (string, error) {
 	return strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n"), nil
 }
 
+// fileText scans the text of a script file. inFile tells the alias check that a.text is not that text (T-1015).
+func (a *Analyzer) fileText(text string, depth int) error {
+	outer := a.inFile
+	a.inFile = true
+	err := a.script(text, depth+1)
+	a.inFile = outer
+	return err
+}
+
 // file is a port of Analyzer.file.
 func (a *Analyzer) file(path string, depth int) error {
 	if IsDynamic(path, true) {
@@ -1484,7 +1493,7 @@ func (a *Analyzer) file(path string, depth int) error {
 	if err != nil {
 		return err
 	}
-	return a.script(text, depth+1)
+	return a.fileText(text, depth)
 }
 
 // isPathBuildWrapper reports whether w, a command word with a slash, names the very file the bare word `heavy`
@@ -1550,7 +1559,7 @@ func (a *Analyzer) execPath(path string, depth int) error {
 		if err != nil {
 			return err
 		}
-		return a.script(text, depth+1)
+		return a.fileText(text, depth)
 	}
 	if a.noPush() && !strings.HasPrefix(string(head[:n]), "\x7fELF") {
 		if strings.HasPrefix(first, "#!") {
@@ -1560,7 +1569,7 @@ func (a *Analyzer) execPath(path string, depth int) error {
 		if err != nil {
 			return err
 		}
-		return a.script(text, depth+1)
+		return a.fileText(text, depth)
 	}
 	return nil
 }
