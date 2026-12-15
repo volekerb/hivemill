@@ -1291,7 +1291,7 @@ func (r *Runner) syncHeldAsks() {
 }
 
 func tierHoldReason(why string) bool {
-	return why == "tier T3 is above "+MaxMechTier+"; the owner merges"
+	return baseHold(why) == "tier T3 is above "+MaxMechTier+"; the owner merges"
 }
 
 func heldRef(x *Run) string {

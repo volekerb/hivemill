@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -355,6 +356,9 @@ func (r *Runner) Merge(run *Run) {
 		return
 	}
 	run.pr, run.prRead = pr, true
+	if pr.State == "OPEN" && r.stopOverruled(run, in.Head, false) { // a later answer took the approval back
+		return
+	}
 	if pr.State == "OPEN" && r.blockMissingRequiredChecks(run, in.Head) {
 		return
 	}
@@ -373,6 +377,9 @@ func (r *Runner) Merge(run *Run) {
 		if ok {
 			_ = r.Log.Emit("run.approved", run, Event{Data: map[string]any{"head": in.Head, "pr": run.PRURL, "approved_head": run.TierApproved, "why": "tier hold carried over: main merge only"}})
 			run.TierApproved, in.TierApproved = in.Head, true
+			if r.stopOverruled(run, in.Head, false) { // the carried approval counts at this head only now
+				return
+			}
 		}
 	}
 	// at the refresh limit a clean head merges behind main instead of refreshing again (never a hold for the owner)
@@ -429,6 +436,9 @@ func (r *Runner) Merge(run *Run) {
 	if wait != "" {
 		run.MergeHold = "hold: " + wait
 		return
+	}
+	if pr.State == "OPEN" && len(limits) > 0 && run.HeldApproval != nil && r.stopOverruled(run, in.Head, true) {
+		return // before the approval carries over to a newer head
 	}
 	approved := false
 	// a conflict alone is mechanical, not the owner's decision: the task session merges the base in (T-2416), up to
@@ -775,7 +785,9 @@ func conflictRounds(run *Run) int {
 // conflictOnlyHold reports a run held on the merge conflict alone (by an older binary, or past conflictRoundsMax): a
 // non-approving answer to its question sends it back to the task session to merge the base in (answerHeld); an
 // approval moves it to merging, where a conflict that remains holds it again for such an answer (Merge).
-func conflictOnlyHold(hold string) bool { return hold == limitHoldPrefix+conflictLimit.String() }
+func conflictOnlyHold(hold string) bool {
+	return baseHold(hold) == limitHoldPrefix+conflictLimit.String()
+}
 
 // mergeMainKickoff is the prompt that sends a conflicting PR back to its task session; note, when set, leads it.
 func mergeMainKickoff(base, note string) string {
@@ -799,6 +811,241 @@ func (r *Runner) holdLimits(run *Run, limits []Limit) {
 	r.ownerAlert("hivemill-t3-held", fmt.Sprintf("%s is held for you: %s. PR %s", run.Task, truncate(why, 500), run.PRURL)) // a T3 hold is rare: the owner is told at once, whoever settles it
 }
 
+// overruleWait starts the merge hold of a pass that could not look for a later answer (overruledApproval).
+const overruleWait = "hold: cannot check for an answer that overrules the approval yet: "
+
+// overruledBy is the verdict summary that takes back the pass an overruled approval recorded.
+const overruledBy = "the approval of the hold was overruled: "
+
+var (
+	overruleNoteRe  = regexp.MustCompile(`; held again: question #\d+ \(answered by \S+\) overrules the approval(?: in question #\d+)?$`)
+	holdApprovedRe  = regexp.MustCompile(`^the hold was approved \(question #(\d+), by (\S+)\)`)
+	verdictCarryRe  = regexp.MustCompile(`^carried from (\S{1,12}): `)
+	heldQuestionFor = regexp.MustCompile(`^\S+ is held for (?:you|the boss|the planner): `)
+)
+
+// baseHold is a hold without the note an overruled approval added to it (holdOverruled): the hold itself is the same.
+func baseHold(hold string) string { return overruleNoteRe.ReplaceAllString(hold, "") }
+
+// givenApproval is one approval a merge rests on: the hold it approved, when, and the question (0 = a merge command that
+// had no question to answer).
+type givenApproval struct {
+	Ask  int64
+	Ref  string
+	Hold string
+	At   time.Time // zero when it cannot be read: every answer then counts as later
+}
+
+// overrule is an approval that a later answer on the same task took back.
+type overrule struct {
+	approval givenApproval
+	by       Ask
+	all      []givenApproval // every approval the merge rested on: all of them are retired
+	verdict  string          // the newest verdict at the head below the approvals' own
+	marked   bool            // the overruled pass is already taken back in the verdicts
+}
+
+// note names the overruling question in the hold text.
+func (o *overrule) note() string {
+	s := fmt.Sprintf("; held again: question #%d (answered by %s) overrules the approval", o.by.ID, o.by.AnsweredBy)
+	if o.approval.Ask != 0 {
+		s += fmt.Sprintf(" in question #%d", o.approval.Ask)
+	}
+	return s
+}
+
+// findOverrule looks for an answer that takes back one of the approvals: to another question of the task, answered at
+// the time of the newest approval or later, by someone who may approve the hold of that approval, and not approving it.
+// Times are compared, not question numbers, and an answer time that cannot be read counts as later.
+func findOverrule(task string, answered []Ask, approvals []givenApproval) *overrule {
+	var newest time.Time
+	own := map[int64]bool{}
+	for _, p := range approvals {
+		own[p.Ask] = true
+		if p.At.After(newest) {
+			newest = p.At
+		}
+	}
+	var found *overrule
+	for _, p := range approvals {
+		hold := &Run{MergeHold: p.Hold}
+		if found != nil && !p.At.After(found.approval.At) {
+			continue
+		}
+		for _, b := range answered {
+			if b.Task != task || own[b.ID] || !mayApproveHold(b.AnsweredBy, hold) || (approves(b.Answer) && !(limitHeld(hold) && viaBossUnapproved(b))) {
+				continue
+			}
+			if at, err := time.Parse(time.RFC3339, b.Answered); err == nil && at.Before(newest) {
+				continue
+			}
+			found = &overrule{approval: p, by: b, all: approvals}
+		}
+	}
+	return found
+}
+
+// askApproval reads the approval an answered held question gave. hold is the hold it approved when the caller knows it
+// whole; otherwise the question's own text names it.
+func askApproval(a Ask, hold, prURL string) givenApproval {
+	if hold == "" {
+		hold = a.Question[len(heldQuestionFor.FindString(a.Question)):]
+		hold, _, _ = strings.Cut(hold, ". PR "+or(prURL, "-")+". Merge it by hand") // as sameHold reads it
+	}
+	at, _ := time.Parse(time.RFC3339, a.Answered)
+	return givenApproval{Ask: a.ID, Ref: a.Ref, Hold: hold, At: at}
+}
+
+// approvalsBehind collects the approvals a merge of head rests on. The verdicts are read first, so an approval is found
+// whatever the run record still says (a restart, an older binary): an approval records its question in its pass verdict,
+// and a carried verdict names the head it came from. Then the run's own record: the T3 hard-limit approval at head, or
+// at any head when there are limits to approve, and the approval of the tier hold. verdict is the newest one below the
+// approvals; marked says that an overrule already took their pass back.
+func (r *Runner) approvalsBehind(s *SQLite, run *Run, head string, limits bool) (out []givenApproval, verdict string, marked bool, err error) {
+	seen := map[int64]bool{}
+	add := func(id int64, hold string) error {
+		if seen[id] {
+			return nil
+		}
+		a, err := s.Ask(id)
+		if err != nil {
+			return err
+		}
+		seen[id] = true
+		out = append(out, askApproval(*a, hold, run.PRURL))
+		return nil
+	}
+	given := func(ha *HeldApproval) error { // a record without a question has only its own time
+		if ha.Ask != 0 {
+			return add(ha.Ask, ha.Hold)
+		}
+		at, _ := time.Parse(time.RFC3339, ha.At)
+		out = append(out, givenApproval{Hold: ha.Hold, At: at})
+		return nil
+	}
+	if ha := run.HeldApproval; ha != nil && (limits || ha.Head == head) {
+		if err := given(ha); err != nil {
+			return nil, "", false, err
+		}
+	}
+	if ta := run.TierApproval; ta != nil && run.TierApproved == head {
+		if err := given(ta); err != nil {
+			return nil, "", false, err
+		}
+	}
+	verdicts, err := s.laneVerdicts(run.Task)
+	if err != nil {
+		return nil, "", false, err
+	}
+	at, approved := head, false
+	for _, v := range verdicts { // newest first
+		if v.Head != at && (at == head || !strings.HasPrefix(v.Head, at)) {
+			continue
+		}
+		if m := holdApprovedRe.FindStringSubmatch(v.Summary); m != nil && m[2] == v.Author {
+			id, err := strconv.ParseInt(m[1], 10, 64)
+			if err == nil {
+				err = add(id, "")
+			}
+			if err != nil {
+				return nil, "", false, err
+			}
+			approved = true
+			continue
+		}
+		if m := verdictCarryRe.FindStringSubmatch(v.Summary); m != nil && v.Author == "hivemill" {
+			at = m[1]
+			continue
+		}
+		if v.Author == "hivemill" && strings.HasPrefix(v.Summary, overruledBy) && !approved {
+			marked = true // the approval below it is the overruled one
+			continue
+		}
+		return out, v.Verdict, marked, nil
+	}
+	return out, "", marked, nil
+}
+
+// overruledApproval reports the overrule that stops a merge of head, nil when every approval behind it is in force.
+func (r *Runner) overruledApproval(run *Run, head string, limits bool) (*overrule, error) {
+	s, err := r.sq()
+	if err != nil {
+		return nil, err
+	}
+	approvals, verdict, marked, err := r.approvalsBehind(s, run, head, limits)
+	if err != nil || len(approvals) == 0 {
+		return nil, err
+	}
+	answered, err := s.Asks("answered")
+	if err != nil {
+		return nil, err
+	}
+	o := findOverrule(run.Task, answered, approvals)
+	if o != nil {
+		o.verdict, o.marked = verdict, marked
+	}
+	return o, nil
+}
+
+// stopOverruled holds a merging run again when a later answer overruled an approval it rests on, and reports whether
+// the merge must stop. A check that cannot run stops this pass and keeps the approval for the next one.
+func (r *Runner) stopOverruled(run *Run, head string, limits bool) bool {
+	o, err := r.overruledApproval(run, head, limits)
+	if err != nil {
+		run.MergeHold = overruleWait + err.Error()
+		return true
+	}
+	if o == nil {
+		return false
+	}
+	r.holdOverruled(run, head, o)
+	return true
+}
+
+// holdOverruled holds a run whose approval a later answer overruled: the same hold, with the overruling question named,
+// and one fresh question. Every approval the merge rested on is retired (its ref no longer names a hold), so only a newer
+// approval, or a new head that passes the gate and the judge, merges.
+func (r *Runner) holdOverruled(run *Run, head string, o *overrule) {
+	s, err := r.sq()
+	if err != nil {
+		run.MergeHold = overruleWait + err.Error()
+		return
+	}
+	hold := baseHold(o.approval.Hold) + o.note()
+	if strings.HasPrefix(hold, refreshLimitHold) { // checkHeld releases such a hold of an older build by itself
+		hold = "the merge was approved by command, " + hold
+	}
+	// the pass of an approved judge HOLD came from the approval alone: the head is not passed any more. A tier or limit
+	// hold keeps the verdict it was held with, which approveHeld needs to take a new approval of it.
+	v, judged, err := r.Store.LaneVerdict(run.Task, head)
+	if err == nil && v == "pass" && !o.marked && !tierHoldReason(hold) && !strings.HasPrefix(hold, limitHoldPrefix) {
+		err = r.Store.Verdict(run.Task, run.PRURL, head, "fail", overruledBy+strings.TrimPrefix(o.note(), "; held again: "), "hivemill")
+	}
+	if err != nil { // the next pass tries again; nothing merges meanwhile
+		run.MergeHold = overruleWait + err.Error()
+		return
+	}
+	if judged {
+		run.Head, run.JudgeHead = head, head // a new approval is taken at the judged head
+	}
+	run.TierApproved, run.TierApproval = "", nil
+	run.Car, run.Rode, run.Unattended = nil, false, false
+	r.hold(run, hold)
+	for _, p := range o.all {
+		if p.Ask == 0 {
+			continue
+		}
+		if _, err := s.db.Exec(`UPDATE hm_asks SET ref='superseded:' || id || ':' || ref WHERE id=? AND ref=? AND ref NOT LIKE 'superseded:%' AND status='answered'`, p.Ask, p.Ref); err != nil {
+			r.printf("%s: cannot retire question #%d: %v\n", run.Task, p.Ask, err)
+		}
+	}
+	why := strings.TrimPrefix(o.note(), "; held again: ")
+	r.printf("%s: held again: %s\n", run.Task, why)
+	_ = r.Log.Emit("ask.superseded", run, Event{Data: map[string]any{"id": o.approval.Ask, "head": head, "overruled_by": o.by.ID, "why": why}})
+	r.fileHeldAsk(s, run, hold)
+	r.ownerAlert("hivemill-t3-held", fmt.Sprintf("%s is held again: %s. PR %s", run.Task, why, run.PRURL))
+}
+
 // HeldApproval is the owner's approval of a T3 hard-limit hold, as approveHeld accepted it: the hold it approved, the
 // head it approved it at and the answered question. Merge lets exactly those limits pass at that head, or at a later
 // head the approval carries over to; anything else holds the run and asks the owner again.
@@ -806,6 +1053,7 @@ type HeldApproval struct {
 	Head, Hold string
 	Ask        int64
 	Ref        string `json:",omitempty"` // the question's ref when it was answered: a later hold of the round changes heldRef
+	At         string `json:",omitempty"` // when a merge command approved without a question (Ask 0)
 }
 
 // ref is the ref the approving question was answered under.
@@ -814,7 +1062,7 @@ func (ha *HeldApproval) ref(run *Run) string { return or(ha.Ref, heldRef(run)) }
 // approvedHold reports whether the owner's approval covers these limits at head without a carry-over (the dry run).
 func approvedHold(run *Run, head string, limits []Limit) bool {
 	a := run.HeldApproval
-	return a != nil && a.Head == head && a.Hold == "T3 hard limits: "+strings.Join(limitList(limits), "; ")
+	return a != nil && a.Head == head && baseHold(a.Hold) == "T3 hard limits: "+strings.Join(limitList(limits), "; ")
 }
 
 // limitsApproved reports whether the owner approved these T3 limits for head. An approval given at an earlier head
@@ -827,7 +1075,7 @@ func (r *Runner) limitsApproved(run *Run, head string, limits []Limit) (ok bool,
 		return false, "", nil
 	}
 	hold := "T3 hard limits: " + strings.Join(limitList(limits), "; ")
-	if hold != ha.Hold {
+	if hold != baseHold(ha.Hold) {
 		return false, "the limits changed since the approval", nil
 	}
 	if ha.Head == head {
@@ -1037,12 +1285,17 @@ func (r *Runner) approveHeld(run *Run, head string) {
 	// the old boss); a T3 hard limit is the owner's and the boss's (owner 2026-12-09), and one of rules a-d the owner's
 	// alone (mayApproveHold; an owner decision the boss recorded with the owner's words is answered_by owner)
 	limits := limitHeld(run)
-	var drifted []Ask // approvals recorded at another judged head (or none): they do not count here
+	var taken *overrule // an approval a later answer took back
+	var drifted []Ask   // approvals recorded at another judged head (or none): they do not count here
 	for _, a := range asks {
 		// the ref repeats when a task is dispatched again: an answer to an earlier run's question is not for this one
 		at, err := time.Parse(time.RFC3339, a.Answered)
 		asked, askedErr := time.Parse(time.RFC3339, a.Asked)
 		if a.Ref != heldRef(run) || !mayApproveHold(a.AnsweredBy, run) || !approves(a.Answer) || (limits && viaBossUnapproved(a)) || err != nil || askedErr != nil || asked.Before(since) || at.Before(asked) {
+			continue
+		}
+		if o := findOverrule(run.Task, asks, []givenApproval{askApproval(a, run.MergeHold, run.PRURL)}); o != nil {
+			taken = o
 			continue
 		}
 		carried := ""
@@ -1086,6 +1339,7 @@ func (r *Runner) approveHeld(run *Run, head string) {
 		}
 		if tierHold {
 			run.TierApproved = head
+			run.TierApproval = &HeldApproval{Head: head, Hold: run.MergeHold, Ask: a.ID, Ref: a.Ref}
 		}
 		if limits {
 			// Merge lets exactly these limits pass at this head, or at a later head the approval carries over to
@@ -1099,6 +1353,13 @@ func (r *Runner) approveHeld(run *Run, head string) {
 			data["approved_head"], data["why"] = carried, "carried over: main merge only"
 		}
 		_ = r.Log.Emit("run.approved", run, Event{Data: data})
+		return
+	}
+	if taken != nil { // no other approval stood
+		for _, a := range drifted {
+			taken.all = append(taken.all, askApproval(a, "", run.PRURL))
+		}
+		r.holdOverruled(run, head, taken)
 		return
 	}
 	r.reaskDrifted(s, run, head, drifted, "")
@@ -1453,6 +1714,11 @@ func (r *Runner) mergeNow(run *Run, sha string, t3 bool) {
 	if l != nil {
 		defer l.Close()
 	}
+	// the last look, with nothing but the merge after it: an answer can land while this pass ran
+	if r.stopOverruled(run, sha, false) {
+		run.Car, run.Rode = nil, false
+		return
+	}
 	run.Unattended = t3 // kept when only a later pass confirms the merge
 	rc, _, errs := r.Tools.GH("", "pr", "merge", run.PRURL, "--squash", "--delete-branch", "--match-head-commit", sha)
 	pr, err := PRView(r.Tools, run.PRURL)
@@ -1706,11 +1972,18 @@ func (r *Runner) MergeDecision(run *Run) (MergeInput, MergeDecision, error) {
 		return in, MergeDecision{}, err
 	}
 	d := Decide(in)
+	if in.PRState == "OPEN" {
+		if o, err := r.overruledApproval(run, in.Head, false); err != nil {
+			return in, MergeDecision{"hold", strings.TrimPrefix(overruleWait, "hold: ") + err.Error()}, nil
+		} else if o != nil {
+			return in, MergeDecision{"hold", baseHold(o.approval.Hold) + o.note()}, nil
+		}
+	}
 	if _, limits, _, wait := r.t3Guard(run, in, d); wait != "" {
 		d = MergeDecision{"hold", wait}
 	} else if len(limits) > 0 && !(d.Action == "merge" && approvedHold(run, in.Head, limits)) {
 		ha := run.HeldApproval
-		carry := d.Action == "merge" && ha != nil && ha.Head != in.Head && ha.Hold == "T3 hard limits: "+strings.Join(limitList(limits), "; ")
+		carry := d.Action == "merge" && ha != nil && ha.Head != in.Head && baseHold(ha.Hold) == "T3 hard limits: "+strings.Join(limitList(limits), "; ")
 		d = MergeDecision{"block", "T3 hard limits: " + strings.Join(limitList(limits), "; ") + "; the owner merges"}
 		if carry {
 			// the dry run does not check a carry-over: the merge pass carries the approval if this head only merged main in

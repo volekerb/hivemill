@@ -32,6 +32,7 @@ type Run struct {
 	LastGuardBlock                                            string        `json:",omitempty"` // identity of the last handled guard denial
 	GuardBlocks                                               int           `json:",omitempty"` // distinct denials, separate from judge rounds
 	TierApproved                                              string        `json:",omitempty"` // head whose tier hold the owner approved
+	TierApproval                                              *HeldApproval `json:",omitempty"` // the approval behind TierApproved
 	HeldAnswer                                                int64         `json:",omitempty"` // last durably claimed corrective answer
 	HeldApproval                                              *HeldApproval `json:",omitempty"` // the owner's approval of a T3 hard-limit hold
 	OwnerMerge                                                string        `json:",omitempty"` // the owner's words of `hivemill merge T --owner-words`, or bossMergePrefix and the boss's reason of a boss merge
@@ -620,6 +621,27 @@ func (s *SQLite) Verdict(task, prURL, head, verdict, summary, author string) err
 	_, err := s.db.Exec(`INSERT INTO verdicts(task_id,pr_url,head_sha,role,verdict,summary,author,created) VALUES(?,?,?,?,?,?,?,?)`,
 		task, prURL, head, "task-judge", verdict, summary, author, s.now())
 	return err
+}
+
+// laneVerdict is one task-judge verdict of a task, whatever its head.
+type laneVerdict struct{ Head, Verdict, Summary, Author string }
+
+// laneVerdicts lists the task-judge verdicts of a task, newest first.
+func (s *SQLite) laneVerdicts(task string) ([]laneVerdict, error) {
+	rows, err := s.db.Query(`SELECT COALESCE(head_sha,''), verdict, COALESCE(summary,''), COALESCE(author,'') FROM verdicts WHERE task_id=? AND role='task-judge' ORDER BY id DESC`, task)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []laneVerdict
+	for rows.Next() {
+		var v laneVerdict
+		if err := rows.Scan(&v.Head, &v.Verdict, &v.Summary, &v.Author); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
 }
 
 // LaneVerdict is the newest task-judge verdict on this exact head.
