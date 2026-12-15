@@ -817,7 +817,9 @@ func TestDownloadExpansionBounded(t *testing.T) {
 			"curl --out-null -O https://h/a 'https://h/" + big + "'", "curl -g --no-globoff -O 'https://h/" + big + "'",
 			"curl $X -o /tmp/a 'https://h/" + big + "' -O https://h/a",
 			"curl -o /tmp/$(date +%F) https://h/a -O 'https://h/" + big + "'", "curl -o /tmp/$(date +%F) -O 'https://h/" + big + "'",
-			"sh -c \"curl -O 'https://h/" + big + "'\"",
+			"sh -c \"curl -O 'https://h/" + big + "'\"", "curl -J -O 'https://h/" + big + "'", "curl --remote 'https://h/" + big + "'",
+			"curl -O 'https://h/" + big + "/x/%2[e-e]%2[e-e]'", "curl -O 'https://h/" + big + "/x/$Y'", "curl -O 'https://h/" + big + "/{x\\}/y?,b}'",
+			"curl -O 'https://h/" + big + "/x\\.zshrc'",
 			// an output option may be for another URL than the words tell, so one URL with its own name is enough
 			"curl -o /tmp/a 'https://h/" + big + "' -O https://h/a", "curl -O https://h/a 'https://h/" + big + "'",
 			"curl -o /tmp/a 'https://h/" + big + "' --next -O https://h/a", "curl -g -O 'https://h/" + big + "'",
@@ -839,6 +841,7 @@ func TestDownloadExpansionBounded(t *testing.T) {
 		c.blocked("cd ~ && curl -O 'https://h/a.tgz?q="+group(curlGlobMax+1, ".bashrc")+"'", "coder", "/tmp") // as before T-2527
 		for _, cmd := range []string{"curl 'https://h/" + big + "'", "curl -o /tmp/a 'https://h/" + big + "'", "curl -O 'https://" + big + "'",
 			"curl -H \"X: $TOKEN\" --no-progress-meter -o '/tmp/{a}' 'https://h/" + big + "'", "curl -g -o /tmp/a 'https://h/" + big + "'",
+			"curl -J -o /tmp/a 'https://h/" + big + "'", "curl -O 'https://h/" + big + "/a-[1-3].tgz'",
 			"echo 'curl -O https://h/" + big + " $(x)'; curl -o /tmp/a https://h/a"} {
 			c.allowed(cmd, "coder", "/tmp")
 		}

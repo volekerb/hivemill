@@ -1998,6 +1998,7 @@ func (a *Analyzer) downloadTargets(name string, args []string, stdin stdinChanne
 	}
 	var outs, dirs, pages []string // curl -o values (relative to its output directory), directories, wget's --default-page
 	byURL, tree := false, false    // the file takes its name from the URL; from the URL's whole path
+	onlyHeader := true             // curl: byURL is from -J alone, which names no file without -O
 	if name == "curl" {
 		for _, o := range opts {
 			if o.is("-K", "--config") && isStdin(o.val) {
@@ -2035,7 +2036,7 @@ func (a *Analyzer) downloadTargets(name string, args []string, stdin stdinChanne
 				}
 			case o.name == "--url":
 				if f, at := strings.CutPrefix(o.val, "@"); at { // a list of URLs, each saved under its own name
-					byURL = true
+					byURL, onlyHeader = true, false
 					if isStdin(f) {
 						words = append(words, strings.Fields(strings.Join(input, "\n"))...)
 					}
@@ -2046,6 +2047,7 @@ func (a *Analyzer) downloadTargets(name string, args []string, stdin stdinChanne
 				continue
 			case o.is("-O", "-J", "--remote-name", "--remote-name-all", "--remote-header-name"):
 				byURL = true
+				onlyHeader = onlyHeader && !o.is("-O", "--remote-name", "--remote-name-all")
 				continue
 			case o.is("-:", "--next"):
 				next = true
@@ -2101,7 +2103,7 @@ func (a *Analyzer) downloadTargets(name string, args []string, stdin stdinChanne
 	if byURL {
 		for _, w := range words {
 			names, ok := urlFileNames(name, expand(w), tree)
-			if !ok { // also when an output option may name this one: which URL an option is for is not certain from the words
+			if !ok && !onlyHeader { // also when an output option may name this one: which URL an option is for is not certain from the words
 				verdict = downloadTooMany
 			}
 			outs = append(outs, names...)
@@ -2348,6 +2350,9 @@ func curlFixedName(u string, end int) (fixed string, ok bool) {
 	}
 	var segs []string // the path after the groups, its dot segments resolved as curl does: an empty segment counts
 	for _, seg := range strings.Split(u[end:], "/")[1:] {
+		if strings.ContainsAny(seg, "$`") || (strings.Contains(seg, "%") && strings.Contains(seg, "[")) {
+			return "", false // a variable, or a code spelled with a range, can be a dot segment
+		}
 		switch strings.ReplaceAll(strings.ToLower(seg), "%2e", ".") {
 		case ".":
 		case "..":
@@ -2375,7 +2380,10 @@ func urlFileNames(tool, u string, tree bool) (out []string, ok bool) {
 	if tool == "curl" && strings.Contains(u, "{") && !strings.Contains(u, "${") && !hasSubst(u) {
 		urls, ok := curlGlob(u)
 		if !ok { // still fine when the groups that are too many have no part in the name
-			out = []string{"$" + u} // persistHit reads a word with an expansion for the protected names in it
+			out = []string{"$" + u}       // persistHit reads a word with an expansion for the protected names in it
+			if strings.Contains(u, `\`) { // an escaped brace: curlGroup does not see where the groups end
+				return out, false
+			}
 			part, end := curlNamePart(u)
 			if urls, ok = curlGlob(part); !ok {
 				fixed, ok := curlFixedName(part, end)
