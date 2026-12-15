@@ -68,22 +68,27 @@ func uvSkipOpts(words []string, i int) (next int, unsure, dash bool) {
 }
 
 // shellInline returns the inline code (-c) in the arguments of a shell, if there is any: the first word after the
-// options, where each o or O of an option cluster (-euo pipefail) takes a word of its own.
-func shellInline(rest []string) (code string, ok bool) {
+// options. An o or O in an option cluster takes a word of its own (-euo pipefail); with attached set, as zsh reads it,
+// letters after the o are the option name instead.
+func shellInline(rest []string, attached bool) (code string, ok bool) {
 	i := 0
 	for ; i < len(rest); i++ {
 		x := rest[i]
-		if x == "--" {
+		if x == "--" || x == "-" { // both end the options
 			i++
 			break
 		}
-		if len(x) < 2 || (x[0] != '-' && x[0] != '+') {
+		if x == "" || (x[0] != '-' && x[0] != '+') {
 			break
 		}
 		if strings.HasPrefix(x, "--") {
 			if x == "--rcfile" || x == "--init-file" {
 				i++
 			}
+			continue
+		}
+		if o := strings.IndexByte(x, 'o'); attached && o >= 0 && o < len(x)-1 {
+			ok = ok || (x[0] == '-' && strings.Contains(x[:o], "c"))
 			continue
 		}
 		ok = ok || (x[0] == '-' && strings.Contains(x, "c"))
@@ -93,6 +98,26 @@ func shellInline(rest []string) (code string, ok bool) {
 		return "", false
 	}
 	return rest[i], true
+}
+
+// uvShellInline checks the inline code of a nested shell in both readings of its option clusters, and reports whether
+// there was any. A cd in that code does not move the caller, as for a shell in cmd.
+func (a *Analyzer) uvShellInline(rest []string, depth int) (bool, error) {
+	gcwd, gdyn, ccwd, known, unres := a.gcwd, a.gdyn, a.ccwd, a.ccwdKnown, a.cwdUnres
+	found := false
+	for _, attached := range []bool{false, true} {
+		code, ok := shellInline(rest, attached)
+		if !ok {
+			continue
+		}
+		found = true
+		err := a.script(code, depth)
+		a.gcwd, a.gdyn, a.ccwd, a.ccwdKnown, a.cwdUnres = gcwd, gdyn, ccwd, known, unres
+		if err != nil {
+			return true, err
+		}
+	}
+	return found, nil
 }
 
 // uvStdinScan runs the stdin scan of the no-push roles on every text the channel carries to the interpreter name.
@@ -116,6 +141,9 @@ func (a *Analyzer) uvCheck(name string, rest []string, depth int, piped, inLoose
 	if a.HQ || !(a.Role == "coder" || in(noPushRoles, a.Role)) {
 		return nil
 	}
+	if depth > MaxDepth { // a chain of nested uv calls never reaches the limit in script
+		return blockf("nesting too deep")
+	}
 	words := uvInner(name, rest)
 	ch := a.activeStdin(stdin, piped, hstrs)
 	i, unsure, dash := uvSkipOpts(words, 0)
@@ -134,6 +162,10 @@ func (a *Analyzer) uvCheck(name string, rest []string, depth int, piped, inLoose
 			return err
 		}
 	}
+	nested := map[int]bool{}                                       // the nested uv calls already checked, by the length of what they run
+	if i < len(words) && (words[i] == "uv" || words[i] == "uvx") { // checked by the last call below
+		nested[len(uvInner(words[i], words[i+1:]))] = true
+	}
 	for k := i; k < len(words); k++ { // git / inline code: later words only, so values of known options are never scanned
 		cand := words[k:]
 		base := pyBasename(cand[0])
@@ -143,11 +175,19 @@ func (a *Analyzer) uvCheck(name string, rest []string, depth int, piped, inLoose
 		}
 		// inline code of a shell is checked at every later word. A shell without it, a wrapper (env, timeout) and a nested
 		// uv are checked at a possible command position only: further on the word may be an argument that names one.
-		if code, ok := shellInline(cand[1:]); ok && unsure && k > i && in(Shells, base) {
-			if err := a.script(code, depth+1); err != nil {
+		inline := false
+		if unsure && k > i && in(Shells, base) {
+			var err error
+			if inline, err = a.uvShellInline(cand[1:], depth+1); err != nil {
 				return err
 			}
-		} else if starts[k] && (in(Shells, base) || in(Wrappers, base) || base == "uv" || base == "uvx") {
+		}
+		again := false
+		if starts[k] && (base == "uv" || base == "uvx") {
+			n := len(uvInner(base, cand[1:]))
+			again, nested[n] = nested[n], true
+		}
+		if !inline && !again && starts[k] && (in(Shells, base) || in(Wrappers, base) || base == "uv" || base == "uvx") {
 			if err := a.cmd(cand, depth+1, piped, inLoose, hstrs, assigns, &ch); err != nil {
 				return err
 			}

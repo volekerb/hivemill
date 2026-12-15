@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 // T-1018: Go mirror of tests/test_worker_guard_uv_wrapper.py (T-0880). The cases and reasons are those of the Python
@@ -147,6 +148,10 @@ func TestUvRunNestedAndStdinScanned(t *testing.T) {
 		"uv run --foo bar bash -c -e 'git push'",
 		"uv run --foo bar bash -ceo pipefail 'git push'",
 		"uv run --foo bar uv run bash -c 'git push'",
+		"uv run --foo bar bash -c - 'git push'",
+		"uv run --foo bar zsh -opipefail -c 'git push'",
+		"uv run --foo bar zsh -copipefail 'git push'",
+		"cd .git; uv run --foo bar bash -c 'cd /tmp'; echo x > config", // the cd stays in the nested shell
 	}
 	stdin := []string{
 		"uv run python3" + heredoc, "uv run python3 -" + heredoc, "uv run --with x -- python3" + heredoc,
@@ -164,6 +169,8 @@ func TestUvRunNestedAndStdinScanned(t *testing.T) {
 		"uv run --foo bar bash <<< 'echo hi'",
 		"uv run --cache-dir /tmp/c bash -euo pipefail -c 'git status'",
 		"uv run --foo bar uvx ruff check .",
+		"uv run --foo bar bash -c 'cd .git'; echo x > config",
+		"uv run --foo bar zsh -opipefail -c 'git status'",
 		"uv run --system-certs mytool --shell bash out.txt",
 		"uv run --color never pytest -k bash tests/test_x.py",
 		"uv run --color never pytest tests/test_x.py -k sh",
@@ -202,6 +209,29 @@ func TestUvRunNestedAndStdinScanned(t *testing.T) {
 	for _, c := range allowed {
 		if msg, blocked := uvBlockMsg(t, c, "coder"); blocked {
 			t.Errorf("coder %q: blocked (%s), want allowed", c, msg)
+		}
+	}
+}
+
+// Repeated nested uv calls are checked in bounded time.
+func TestUvRunNestedChainBounded(t *testing.T) {
+	chains := []string{ // many possible positions, within the nesting limit
+		strings.Repeat("uv run "+strings.Repeat("--a uv ", 20), 5),
+		strings.Repeat("uv run "+strings.Repeat("--a env ", 20), 5),
+		strings.Repeat("uv run "+strings.Repeat("--a bash -c x ", 20), 5),
+	}
+	for _, unit := range []string{"uv run --a uv ", "uv run --a uv uv ", "uv run --a b uv --c uv ", "uvx --a uvx ", "uv run --a env --b bash "} {
+		chains = append(chains, strings.Repeat(unit, 30))
+	}
+	for _, chain := range chains {
+		for _, pre := range []string{"", "env ", "uv run --a b env "} {
+			start := time.Now()
+			uvBlockMsg(t, pre+chain+"ls", "qa")
+			d := time.Since(start)
+			t.Logf("%v after %q: %.40q", d, pre, chain)
+			if d > 5*time.Second {
+				t.Errorf("%.40q after %q: took %v", chain, pre, d)
+			}
 		}
 	}
 }
