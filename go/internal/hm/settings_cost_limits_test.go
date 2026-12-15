@@ -6,20 +6,22 @@ import (
 )
 
 // T-2503: every role settings template keeps the 5m prompt cache TTLs and the 60 percent compaction
-// override, so an edit cannot raise the cost of every session unnoticed.
+// override (the three keys named here; other cost keys are not checked).
 func TestRoleSettingsCostLimits(t *testing.T) {
 	for _, name := range []string{"boss.json.in", "planner.json.in", "task.json.in", "task-judge.json.in"} {
 		raw, err := Asset(name)
 		if err != nil {
-			t.Fatalf("%s: %v", name, err)
+			t.Errorf("%s: %v", name, err)
+			continue
 		}
 		var d struct {
-			PromptCacheTtl         string `json:"promptCacheTtl"`
-			SubagentPromptCacheTtl string `json:"subagentPromptCacheTtl"`
-			Env                    map[string]string
+			PromptCacheTtl         string            `json:"promptCacheTtl"`
+			SubagentPromptCacheTtl string            `json:"subagentPromptCacheTtl"`
+			Env                    map[string]string `json:"env"`
 		}
 		if err := json.Unmarshal(raw, &d); err != nil {
-			t.Fatalf("%s: parse: %v", name, err)
+			t.Errorf("%s: parse: %v", name, err)
+			continue
 		}
 		if d.PromptCacheTtl != "5m" {
 			t.Errorf("%s: promptCacheTtl = %q, want 5m", name, d.PromptCacheTtl)
