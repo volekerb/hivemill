@@ -1852,11 +1852,9 @@ func longNames(s string) []string {
 
 // downloadOpt is one option of a download command. exact: name is a known option that takes a value. unsure: the word
 // before it is a shortened option, so this one may be that option's value. vars: curl fills {{variables}} into val.
-// at: how many of the other words come before it.
 type downloadOpt struct {
 	name, val           string
 	exact, unsure, vars bool
-	at                  int
 }
 
 // is reports that o is one of names: spelled out, a short option, or a shortened long one.
@@ -1881,7 +1879,7 @@ func (d downloadTool) parse(args []string) (opts []downloadOpt, words []string) 
 			if vars { // curl: the same option with {{variables}} in its value
 				opt = "--" + rest
 			}
-			o := downloadOpt{name: opt, val: val, exact: containsStr(d.long, opt), unsure: wasUnsure, vars: vars, at: len(words)}
+			o := downloadOpt{name: opt, val: val, exact: containsStr(d.long, opt), unsure: wasUnsure, vars: vars}
 			if !eq && i+1 < len(args) {
 				if o.exact && !wasUnsure {
 					i++
@@ -1893,7 +1891,7 @@ func (d downloadTool) parse(args []string) (opts []downloadOpt, words []string) 
 			opts = append(opts, o)
 		case len(w) > 1 && w[0] == '-':
 			for j := 1; j < len(w); j++ {
-				o := downloadOpt{name: "-" + w[j:j+1], unsure: wasUnsure, at: len(words)}
+				o := downloadOpt{name: "-" + w[j:j+1], unsure: wasUnsure}
 				if strings.IndexByte(d.short, w[j]) >= 0 {
 					if o.val = w[j+1:]; o.val == "" && i+1 < len(args) {
 						o.val = args[i+1]
@@ -1975,65 +1973,6 @@ const (
 	downloadTooMany                        // a URL stands for more file names than curlGlobMax
 )
 
-// curlUnnamedURLs lists the URLs of a curl command whose {a,b} groups name no file: curl pairs the first output option of
-// each --next part with its first URL and so on, and with --globoff the groups are plain text. It lists none when the
-// pairs are not certain, as with a word of the script text that the shell can turn into several.
-func curlUnnamedURLs(text string, opts []downloadOpt, words []string) map[string]bool {
-	splits := func(w string) bool {
-		if !strings.ContainsAny(w, "{*?[$`") {
-			return false
-		}
-		n := strings.Count(text, w) // safe only when each place in the text has it as one quoted word
-		return n == 0 || n != strings.Count(text, " '"+w+"'")+strings.Count(text, ` "`+w+`"`) ||
-			(strings.Contains(w, "$") && strings.Contains(w, "@")) // "$@" is several words also in quotes
-	}
-	if anyOf(words, func(w string) bool { return strings.ContainsAny(w, "$`") || splits(w) }) { // a variable can be an option
-		return nil
-	}
-	unnamed := map[string]bool{}
-	var urls []string
-	var remote []bool // for each output option, whether it takes the name from the URL
-	all, globoff := false, false
-	flush := func() {
-		for i, u := range urls {
-			named := !globoff && ((i < len(remote) && remote[i]) || (i >= len(remote) && all))
-			if was, seen := unnamed[u]; named || !seen || was {
-				unnamed[u] = !named
-			}
-		}
-		urls, remote, all, globoff = nil, nil, false, false
-	}
-	n := 0
-	for _, o := range opts {
-		urls, n = append(urls, words[n:o.at]...), o.at
-		switch {
-		case o.unsure || splits(o.val) || o.is("-K", "--config") || (o.name == "--url" && strings.HasPrefix(o.val, "@")):
-			return nil
-		case strings.HasPrefix(o.name, "--no-"):
-			if longOpt("--"+o.name[len("--no-"):], "--remote-name-all", "--globoff", "--next", "--out-null") {
-				return nil
-			}
-		case o.name == "--url":
-			urls = append(urls, o.val)
-		case o.is("-o", "--output", "--out-null"):
-			remote = append(remote, false)
-		case o.name == "--remote-name-all":
-			all = true
-		case o.is("-O", "--remote-name"):
-			remote = append(remote, true)
-		case o.is("-g", "--globoff"):
-			globoff = true
-		case o.is("-:", "--next"):
-			flush()
-		case strings.HasPrefix(o.name, "--") && !o.exact && longOpt(o.name, "--remote-name-all", "--url"):
-			return nil
-		}
-	}
-	urls = append(urls, words[n:]...)
-	flush()
-	return unnamed
-}
-
 // downloadTargets lists the paths a curl or wget command writes, as far as its words tell. With downloadUnread there are
 // none; with downloadTooMany the oversized URL is in them as one word with an expansion.
 func (a *Analyzer) downloadTargets(name string, args []string, stdin stdinChannel) (targets []string, verdict downloadVerdict) {
@@ -2043,7 +1982,6 @@ func (a *Analyzer) downloadTargets(name string, args []string, stdin stdinChanne
 	input := append(append([]string{}, stdin.hs...), strings.ReplaceAll(pipe, `\n`, "\n")) // echo -e and printf
 	isStdin := func(v string) bool { return v == "-" || rePTStdinPath.MatchString(ptNormpath(v)) }
 	expand := func(w string) string { return a.cfgExpand(substVars(w, a.vars)) }
-	allOpts, allWords := opts, words
 	urls := words[:0:0]
 	for _, w := range words { // a local path is no URL: `wget` may be a word another command searches for
 		if x := expand(w); !strings.HasPrefix(x, "/") || strings.HasPrefix(x, "//") {
@@ -2163,7 +2101,7 @@ func (a *Analyzer) downloadTargets(name string, args []string, stdin stdinChanne
 	if byURL {
 		for _, w := range words {
 			names, ok := urlFileNames(name, expand(w), tree)
-			if !ok && !curlUnnamedURLs(a.text, allOpts, allWords)[w] {
+			if !ok { // also when an output option may name this one: which URL an option is for is not certain from the words
 				verdict = downloadTooMany
 			}
 			outs = append(outs, names...)
