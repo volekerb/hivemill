@@ -84,9 +84,10 @@ func FindPrivSubst(s string) (string, bool) {
 	return "", false
 }
 
-var persistNames = []string{"gitconfig", "bashrc", "zshrc", "zshenv", "profile", "bash_profile", "zprofile"}
+var persistNames = []string{"gitconfig", "bashrc", "zshrc", "zshenv", "profile", "bash_profile", "zprofile",
+	"bash_login", "zlogin", "zlogout"}
 
-// hasPersistCode ports PERSIST_CODE (worker-guard.py:151-152):
+// hasPersistCode ports PERSIST_CODE (worker-guard.py:151-152), plus the three login/logout files of T-2496:
 //
 //	(?<![\w-])\.(?:gitconfig|bashrc|zshrc|zshenv|profile|bash_profile|zprofile)(?![\w.-])|\.config/git(?![\w-])|/etc/gitconfig
 func hasPersistCode(s string) bool {
