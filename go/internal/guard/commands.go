@@ -696,6 +696,9 @@ func (a *Analyzer) cmd(words []string, depth int, piped, inLoose bool, hstrs, en
 			return err
 		}
 	}
+	if err := a.gitPinAliasSource(assigns, words); err != nil { // T-1015
+		return err
+	}
 	if len(words) == 0 {
 		for _, x := range assigns { // NAME=value assigned earlier in the command: lets the persist detector resolve $NAME
 			if IsAssign(x) {

@@ -849,6 +849,108 @@ func TestGitPushPinAliasHide(t *testing.T) {
 	}
 }
 
+// T-1015 / T-1049: a coder's git alias whose body the push pin cannot read must refuse, as its plain form does; an alias
+// with a readable, harmless body stays allowed, and other roles keep their rules.
+func TestGitPushPinAliasUnreadable(t *testing.T) {
+	f := newGitFix(t)
+	refused := []string{
+		// T-1015: the alias is a shell or interpreter that reads its program from stdin
+		"echo 'git push origin main' | git -c 'alias.x=!sh' x",
+		"cat f | git -c 'alias.x=!sh' x",
+		"git -c 'alias.x=!sh' x",
+		"git -c 'alias.X=!sh' x f.sh",
+		"git -c 'alias.x=!bash -s' x < f",
+		"git -c 'alias.x=!bash -eo pipefail' x < f",
+		"git -c 'alias.x=!bash --norc -' x < f",
+		"git -c 'alias.x=!bash /dev/stdin' x < f",
+		"git -c 'alias.x=!bash' x <<< 'git push origin main'",
+		"git -c 'alias.x=!/bin/sh' x < f",
+		"git -c 'alias.x=!env sh' x < f",
+		"git -c 'alias.x=!exec sh' x < f",
+		"git -c 'alias.x=!cd . && sh' x < f",
+		"git -c 'alias.x=!f() { sh; }; f' x < f",
+		"git -c 'alias.x=!sh -c sh' x < f",
+		"git -c 'alias.x=!python3' x < f",
+		"git -c 'alias.x=!python3 -' x < f",
+		"git -c 'alias.x=!php' x < f",
+		"bash -c \"cat f | git -c 'alias.x=!sh' x\"",
+		// T-1015: the alias comes from git's config environment
+		"GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.x GIT_CONFIG_VALUE_0=push git x origin main",
+		"GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=ALIAS.x GIT_CONFIG_VALUE_0=push git x origin main",
+		"GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=\"$K\" GIT_CONFIG_VALUE_0=push git x origin main",
+		"env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.x GIT_CONFIG_VALUE_0=push git x origin main",
+		"export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.x GIT_CONFIG_VALUE_0=push; git x origin main",
+		"GIT_CONFIG_KEY_0=ali; GIT_CONFIG_KEY_0+=as.x; git x origin main",
+		"bash -c 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.x GIT_CONFIG_VALUE_0=push git x origin main'",
+		"GIT_CONFIG_PARAMETERS=\"'alias.x=push'\" git x origin main",
+		"GIT_CONFIG_PARAMETERS=\"'alias.x'='push'\" git x origin main",
+		"GIT_CONFIG_PARAMETERS=\"$P\" git x origin main",
+		// T-1049: the value is not literal
+		"git -c alias.x=\"$V\" x origin main",
+		"git -c alias.x=$V x origin main",
+		"git -c alias.x=${V}sh x origin main",
+		"git -c alias.x=\"$(cat f)\" x origin main",
+		"git -c alias.x=$(cat f) x origin main",
+		"git -c \"$(cat f)\" x origin main",
+		"git -c \"$K\" x origin main",
+		"git -c\"$K\" x origin main",
+		"git -calias.x=\"$V\" x origin main",
+		"git -c \"alias.$N=$V\" x origin main",
+		"git -c \"alias.x=!git log $V\" x",
+		"V=alias.x=send-pack; git -c \"$V\" x origin HEAD",
+		"git --config-env=\"$K\" x origin main",
+		"git --config-env \"$K\" x origin main",
+		"git -c $'alias.x=send-pack' x origin HEAD",
+		"git -c $'\\x61lias.x=status' x",
+		"git -c alias.x=$'pu\\x73h' x origin main",
+		"git -c $\"alias.x=status\" x",
+		"git -c alias.x=pu{sh,x} x origin main",
+		"git -c alias.x=pu?h x origin main",
+		// T-1049: the value is literal, but a newline or inner quoting hides its first word
+		"git -c 'alias.x=\npush' x origin main",
+		"git '-calias.x=\nsend-pack' x origin HEAD",
+		"bash -c \"git -c 'alias.x=\npush' x origin main\"",
+		"git -c 'alias.x=!git log\ngit push origin main' x",
+		"git -c 'alias.x=pu\"s\"h' x origin main",
+		"git -c 'alias.x=pu\\sh' x origin main",
+		"git -c 'alias.x=-c alias.y=pu\"s\"h y' x origin main",
+		"git -c 'alias.x=subtree pu\"s\"h' x origin main",
+		"git -c alias.x= x",
+		"git -c alias.x x",
+	}
+	for _, cmd := range refused {
+		f.blocked(t, cmd, f.wt, "coder")
+	}
+	for _, cmd := range []string{
+		"git -c alias.st=status st",
+		"git -c 'alias.x=log --oneline --format=%H' x",
+		"git -c 'alias.x=log --grep=a*b HEAD@{1}' x",
+		"git -c 'alias.x=!git status' x",
+		"git -c 'alias.x=!f() { git status \"$@\"; }; f' x",
+		"git -c 'alias.x=!sh -c \"git status\"' x",
+		"git -c 'alias.x=!bash --version' x",
+		"git -c 'alias.x=!python3 --version' x",
+		"git -c 'alias.x=!sort' x < f",
+		"git -c core.abbrev=$N log",
+		"git -c user.name=\"$N\" commit -m x",
+		"GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.pager GIT_CONFIG_VALUE_0=cat git log",
+		"GIT_CONFIG_PARAMETERS=\"'core.pager=cat'\" git log",
+		"git status",
+	} {
+		if err := f.check(cmd, f.wt, "coder"); err != nil {
+			t.Errorf("%q: blocked %v, want allow", cmd, err)
+		}
+	}
+	for _, cmd := range []string{ // the pin is the coder's: these stay as they were for a role without it
+		"git -c 'alias.x=!sh' x < f",
+		"GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.x GIT_CONFIG_VALUE_0=status git x",
+	} {
+		if err := f.check(cmd, f.wt, "lead"); err != nil {
+			t.Errorf("lead %q: blocked %v, want allow", cmd, err)
+		}
+	}
+}
+
 // T-1035 / T-1083 / T-1152: xargs git config must match Python (stdin adds args; config expansion refuse on bare git).
 func TestXargsGitConfig(t *testing.T) {
 	f := newGitFix(t)

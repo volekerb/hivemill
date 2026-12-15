@@ -50,6 +50,7 @@ type Analyzer struct {
 	ranFactory       bool
 	scrubWithFactory string
 	pipeSrc          string // set in script() for echo|printf|cat pipe literals (T-0882)
+	inGitAlias       bool   // script() is scanning the shell body of a `git -c` alias (T-1015)
 }
 
 // NewAnalyzer is a port of Analyzer.__init__.

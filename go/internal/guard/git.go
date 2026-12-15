@@ -734,7 +734,11 @@ func (a *Analyzer) gitPersist(rest []string, depth int) error {
 			for _, u := range used {
 				parts = append(parts, shlex.Quote(u))
 			}
-			if err := a.script(strings.Join(parts, " "), depth+1); err != nil {
+			outer := a.inGitAlias
+			a.inGitAlias = true
+			err := a.script(strings.Join(parts, " "), depth+1)
+			a.inGitAlias = outer
+			if err != nil {
 				return err
 			}
 			continue
@@ -1230,6 +1234,150 @@ func gitPinAttachedC(o string) bool {
 	return len(o) > 2 && strings.HasPrefix(o, "-c") && !strings.HasPrefix(o, "--")
 }
 
+const gitPinAliasAdvice = "the guard cannot read it, and an alias can hide a push; write the literal git command, " +
+	"coders push only `git push origin HEAD:factory/<task id>`"
+
+// gitPinKeyHidden reports whether the section of a git config key (the text before the first `.` or `=`) is built by
+// the shell, so that the key could name an alias.
+func gitPinKeyHidden(cfg string) bool {
+	section := cfg
+	if j := strings.IndexAny(cfg, ".="); j >= 0 {
+		section = cfg[:j]
+	}
+	return strings.ContainsAny(section, "$`{*?[")
+}
+
+// gitPinAliasReadable refuses a `-c` config value that is, or could be, an alias whose body the coder push pin cannot
+// read (T-1015, T-1049). cfg has its shell quoting already removed, so a `$` in it may be an expansion or an ANSI-C
+// string: both refuse. An alias with a literal, harmless body stays allowed.
+func (a *Analyzer) gitPinAliasReadable(cfg string) error {
+	if gitPinKeyHidden(cfg) {
+		return blockf("git -c with a key that is not literal: " + gitPinAliasAdvice)
+	}
+	if !reGitAliasAssign.MatchString(cfg) {
+		return nil
+	}
+	key, body, _ := strings.Cut(cfg, "=")
+	if strings.ContainsAny(key, "$`{*?[") {
+		return blockf("git -c alias.<x> with a name that is not literal: " + gitPinAliasAdvice)
+	}
+	if shellBody, ok := strings.CutPrefix(body, "!"); ok { // gitPersist checks the commands of the body
+		if gitPinNamedVar(shellBody) {
+			return blockf("git -c alias.<x>=!... with a variable in the body: " + gitPinAliasAdvice)
+		}
+		return nil
+	}
+	words, err := shlex.Split(body)
+	if err != nil {
+		return blockf("cannot parse git alias (" + err.Error() + ")")
+	}
+	if len(words) == 0 || strings.ContainsAny(body, "$`") {
+		return blockf("git -c alias.<x> with a body that is empty or not literal: " + gitPinAliasAdvice)
+	}
+	if words[0] == "subtree" {
+		for _, w := range words[1:] {
+			if strings.ContainsAny(w, "{*?[") {
+				return blockf("git -c alias.<x>=subtree ... with a word that is not literal: " + gitPinAliasAdvice)
+			}
+		}
+	}
+	return a.gitPushPin(words) // git runs the body as its own arguments: the same options and subcommands refuse
+}
+
+// gitPinNamedVar reports a `$NAME` or `${...}` in a shell alias body. The quoting is gone, so it may be the outer
+// shell's value. Positional and special parameters (`$1`, `"$@"`) are how a readable body takes its arguments: they
+// stay allowed.
+func gitPinNamedVar(body string) bool {
+	for i := 0; i+1 < len(body); i++ {
+		if body[i] == '$' && (body[i+1] == '{' || body[i+1] == '_' || isASCIILetter(body[i+1])) {
+			return true
+		}
+	}
+	return false
+}
+
+// gitPinAliasSource refuses, for coders, the two alias forms gitPushPin does not see in git's own words (T-1015): an
+// alias set through git's config environment variables, and a shell or interpreter in an alias body that takes its
+// program from stdin.
+func (a *Analyzer) gitPinAliasSource(assigns, words []string) error {
+	if a.Role != "coder" {
+		return nil
+	}
+	names := append([]string(nil), assigns...)
+	if len(words) > 0 && in(Declarers, pyBasename(words[0])) {
+		names = append(names, words[1:]...)
+	}
+	for _, x := range names {
+		name, val, ok := strings.Cut(x, "=")
+		if !ok {
+			continue
+		}
+		name, appended := strings.CutSuffix(name, "+")
+		hidden := false
+		switch {
+		case strings.HasPrefix(name, "GIT_CONFIG_KEY_"):
+			hidden = appended || gitPinKeyHidden(val) || reGitAliasAssign.MatchString(val)
+		case name == "GIT_CONFIG_PARAMETERS":
+			plain := strings.NewReplacer("'", "", `"`, "", `\`, "").Replace(val)
+			hidden = appended || strings.ContainsAny(val, "$`{") || strings.Contains(strings.ToLower(plain), "alias.")
+		}
+		if hidden {
+			return blockf(name + " that sets, or could set, a git alias: " + gitPinAliasAdvice)
+		}
+	}
+	if a.inGitAlias && len(words) > 0 && readsProgramFromStdin(pyBasename(words[0]), words[1:]) {
+		return blockf(pyBasename(words[0]) + " in a git alias body takes its program from stdin: " + gitPinAliasAdvice)
+	}
+	return nil
+}
+
+// readsProgramFromStdin reports whether a shell or interpreter called with these arguments runs what stdin holds.
+func readsProgramFromStdin(name string, args []string) bool {
+	if len(args) == 1 && (args[0] == "--version" || args[0] == "--help") {
+		return false
+	}
+	if inlineCodeInterp(name) {
+		if strings.HasPrefix(name, "python") && len(args) > 1 && args[0] == "-m" {
+			return false
+		}
+		return stdinProgram(name, args)
+	}
+	if interpreterFull(name) { // php, lua, deno, bun: no operand, or `-`
+		operand := false
+		for _, x := range args {
+			if x == "-" || rePTStdinPath.MatchString(ptNormpath(x)) {
+				return true
+			}
+			operand = operand || !strings.HasPrefix(x, "-")
+		}
+		return !operand
+	}
+	if !in(Shells, name) {
+		return false
+	}
+	for i := 0; i < len(args); i++ {
+		x := args[i]
+		switch {
+		case x == "-" || x == "--": // end of options: the next word is the script
+			return i+1 >= len(args) || rePTStdinPath.MatchString(ptNormpath(args[i+1]))
+		case x == "--rcfile" || x == "--init-file":
+			i++
+		case strings.HasPrefix(x, "--"):
+		case dashLetters(x, "c"):
+			return false
+		case dashLetters(x, "s"):
+			return true
+		case strings.HasPrefix(x, "-") || strings.HasPrefix(x, "+"):
+			if strings.HasSuffix(x, "o") || strings.HasSuffix(x, "O") { // -o/-O <option name>
+				i++
+			}
+		default:
+			return rePTStdinPath.MatchString(ptNormpath(x))
+		}
+	}
+	return true
+}
+
 // gitPushPin is a port of Analyzer.git_push_pin (T-0689, T-0743): a coder's only allowed push is `git push origin
 // HEAD:factory/<own task id>`; the task id comes from FACTORY_AGENT (coder-t-NNNN). No other remote, URL, refspec,
 // force/--all/--mirror/--tags/--delete or option; no -c / --git-dir overrides; an unknown own task id refuses. The
@@ -1254,6 +1402,12 @@ func (a *Analyzer) gitPushPin(rest []string) error {
 		if ce := gitPinConfigEnvKey(rest[i], rest, i); ce != "" && reGitAliasAssign.MatchString(ce) {
 			return blockf("git --config-env alias.<x>=<VAR>: the alias value comes from the environment and could be a push or send-pack; " +
 				"coders push only `git push origin HEAD:factory/<task id>`")
+		}
+		if err := a.gitPinAliasReadable(gitPinConfigValue(rest[i], rest, i)); err != nil {
+			return err
+		}
+		if gitPinKeyHidden(gitPinConfigEnvKey(rest[i], rest, i)) {
+			return blockf("git --config-env with a key that is not literal: " + gitPinAliasAdvice)
 		}
 		o := rest[i]
 		if !strings.Contains(o, "=") && !gitPinAttachedC(o) && !in(gitPinFlags, o) &&
