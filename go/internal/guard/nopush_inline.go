@@ -280,18 +280,20 @@ var ghSubcommands = map[string]bool{
 }
 
 // ghAPICall reports whether api is the subcommand of the gh call c, with any flags before it. The first known
-// subcommand decides, so a flag value of several words does not hide it.
+// subcommand decides, so a flag value of several words does not hide it; a known name next to a flag is a value.
 func ghAPICall(c string) bool {
 	flags := false
-	for _, w := range strings.FieldsFunc(c[len("gh"):], func(r rune) bool {
+	words := strings.FieldsFunc(c[len("gh"):], func(r rune) bool {
 		return isSpaceRune(r) || strings.ContainsRune("\"'`,()[]\\+", r)
-	}) {
+	})
+	isFlag := func(k int) bool { return k >= 0 && k < len(words) && strings.HasPrefix(words[k], "-") }
+	for k, w := range words {
 		switch {
 		case w == "api":
 			return true
-		case strings.HasPrefix(w, "-"):
+		case isFlag(k):
 			flags = true
-		case ghSubcommands[w] || !flags && w != "n": // n: the rest of an escaped line break
+		case ghSubcommands[w] && !isFlag(k-1) && !isFlag(k+1) || !flags && w != "n": // n: the rest of an escaped line break
 			return false
 		}
 	}
@@ -339,7 +341,13 @@ func (st *codeState) advance(s string, from, to int) {
 			case st.quote == "\n":
 				i++
 			default:
-				i, _ = st.shell.step(s, i, to, true)
+				if st.shell.commentAt(s, i) {
+					for i < to && s[i] != '\n' && !hasAt(s, i, `\n`) && !hasAt(s, i, st.quote) {
+						i++
+					}
+					continue
+				}
+				i, _ = st.shell.step(s, i, to, st.quote)
 			}
 			continue
 		}
@@ -349,7 +357,7 @@ func (st *codeState) advance(s string, from, to int) {
 		}
 		if q != "" {
 			st.quote = q
-			st.shell = shellText{base: -1} // no command ends before a gh word
+			st.shell = shellText{base: -1, format: formatAt(s, i)} // no command ends before a gh word
 			if q == "\n" {
 				i++
 			} else {
@@ -369,11 +377,43 @@ func (st *codeState) advance(s string, from, to int) {
 	}
 }
 
-// shellText follows shell text inside a string literal: open holds the quotes and parentheses that are open, and base
-// how many of them were open where the gh call starts.
+// formatAt reports whether the literal that opens at i is a Python f-string.
+func formatAt(s string, i int) bool {
+	for k := i - 1; k >= 0 && k >= i-2; k-- {
+		if strings.IndexByte("fF", s[k]) >= 0 {
+			return k == 0 || boundary(s, k)
+		}
+	}
+	return false
+}
+
+// nestedQuote stands in shellText.open for an escaped quote inside a quoted word, as in bash -c "... \"a;b\"".
+const nestedQuote = 'Q'
+
+// shellText follows shell text inside a string literal: open holds the quotes and parentheses that are open, base how
+// many of them were open where the gh call starts, and format whether {v} is an interpolation.
 type shellText struct {
-	open []byte
-	base int
+	open   []byte
+	base   int
+	format bool
+}
+
+// commentAt reports whether a shell comment starts at i, outside any quote of the text before a gh word.
+func (sh *shellText) commentAt(s string, i int) bool {
+	return s[i] == '#' && len(sh.open) == 0 && !hasAt(s, i+1, "{") && (isSpaceRune(rune(s[i-1])) || quoteAt(s, i-1) != "")
+}
+
+// nested consumes an escaped quote inside a quoted word and reports whether it ends the command.
+func (sh *shellText) nested() bool {
+	n := len(sh.open)
+	if n > 0 && sh.open[n-1] == nestedQuote {
+		sh.open = sh.open[:n-1]
+		return n == sh.base
+	}
+	if n > 0 && sh.open[n-1] == '"' {
+		sh.open = append(sh.open, nestedQuote)
+	}
+	return false
 }
 
 // feed consumes s[i] and reports whether it ends the simple command that started at depth base.
@@ -401,8 +441,10 @@ func (sh *shellText) feed(s string, i int) bool {
 		if command || top == '"' && s[i-1] == '$' {
 			sh.open = append(sh.open, c)
 		}
-	case ')', ';', '|', '\n':
+	case ')', ';', '\n':
 		return n == sh.base
+	case '|': // not the redirect >|
+		return n == sh.base && s[i-1] != '>'
 	case '&': // not a redirect such as 2>&1
 		return n == sh.base && s[i-1] != '>' && s[i-1] != '<' && !hasAt(s, i+1, ">")
 	case '#':
@@ -412,10 +454,10 @@ func (sh *shellText) feed(s string, i int) bool {
 }
 
 // step consumes the shell text at i, an escape sequence or an interpolation as a whole, and returns the next position
-// and whether the command ended. literal says that a string literal of the code holds the text.
-func (sh *shellText) step(s string, i, end int, literal bool) (int, bool) {
+// and whether the command ended. quote is the delimiter of the string literal that holds the text ("" when none does).
+func (sh *shellText) step(s string, i, end int, quote string) (int, bool) {
 	if s[i] == '\\' && i+1 < end {
-		if !literal {
+		if quote == "" {
 			return i + 2, false
 		}
 		switch s[i+1] {
@@ -423,16 +465,23 @@ func (sh *shellText) step(s string, i, end int, literal bool) (int, bool) {
 			return i + 2, len(sh.open) == sh.base
 		case '\\': // a shell backslash: it also escapes what follows
 			if i+3 < end && s[i+2] == '\\' {
-				return i + 4, false
+				return i + 4, s[i+3] == '"' && sh.nested()
+			}
+			if i+2 < end && !hasAt(s, i+2, quote) {
+				return i + 3, false
 			}
 		case '"', '\'', '`':
 			return i + 2, sh.feed(s, i+1)
 		}
 		return i + 2, false
 	}
-	if (s[i] == '#' || s[i] == '$') && hasAt(s, i+1, "{") { // #{v} or ${v}
+	open := i + 1 // #{v}, ${v} or the {v} of an f-string
+	if sh.format && s[i] == '{' {
+		open = i
+	}
+	if (s[i] == '#' || s[i] == '$' || open == i) && hasAt(s, open, "{") {
 		depth := 0
-		for j := i + 1; j < end && s[j] != '\n'; j++ {
+		for j := open; j < end && s[j] != '\n'; j++ {
 			switch s[j] {
 			case '{':
 				depth++
@@ -454,17 +503,44 @@ func skipBlank(s string, i int, lines bool) int {
 	return i
 }
 
+// skipComments is skipBlank that also passes over # comments.
+func skipComments(s string, i int, lines bool) int {
+	for {
+		i = skipBlank(s, i, lines)
+		if i >= len(s) || !commentAt(s, i) {
+			return i
+		}
+		for i < len(s) && s[i] != '\n' {
+			i++
+		}
+	}
+}
+
 // literalJoined reports whether the string literal that ended before i is continued: by an operator, a method call or
-// an adjacent literal.
+// an adjacent literal, or by an operator after the brackets around it.
 func literalJoined(s string, i int, lines bool) bool {
-	i = skipBlank(s, i, lines)
+	if j := skipComments(s, i, true); j < len(s) && (s[j] == '+' || s[j] == '.') {
+		return true
+	}
+	i = skipComments(s, i, lines)
 	if i >= len(s) {
 		return false
 	}
-	if strings.IndexByte("+.%\\", s[i]) >= 0 || quoteAt(s, i) != "" {
+	if s[i] == '%' || s[i] == '\\' || quoteAt(s, i) != "" || s[i] == ')' && bracketJoined(s, i+1) {
 		return true
 	}
 	return strings.IndexByte("fFrRbBuU", s[i]) >= 0 && quoteAt(s, i+1) != ""
+}
+
+// bracketJoined reports whether a literal or a list is added after the bracket that closed before i, as in
+// split("...") + ["..."].
+func bracketJoined(s string, i int) bool {
+	i = skipBlank(s, i, true)
+	if !hasAt(s, i, "+") {
+		return false
+	}
+	i = skipBlank(s, i+1, true)
+	return hasAt(s, i, "[") || hasAt(s, i, "(") || quoteAt(s, i) != ""
 }
 
 // skipLiteral returns the position after the string literal that opens at i with delimiter q.
@@ -491,7 +567,7 @@ func ghCallText(s string, i, end int, st codeState) string {
 			return ghWordsText(s, from, j, end, st)
 		}
 	}
-	return s[from:ghShellEnd(s, i, end, st)]
+	return ghShellText(s, from, i, end, st)
 }
 
 // inArguments reports whether the innermost open bracket is one of a call or a list, not of a block: a line break
@@ -501,9 +577,11 @@ func (st codeState) inArguments() bool {
 	return n > 0 && st.brackets[n-1] != '{'
 }
 
-// ghShellEnd returns where a gh call in shell text ends: at a shell separator, or with the literal that holds it and
-// the literals joined to that one.
-func ghShellEnd(s string, i, end int, st codeState) int {
+// ghShellText returns the text of a gh call in shell text: it ends at a shell separator, or with the literal that holds
+// it and the literals joined to that one. from is the gh word, i the text after it.
+func ghShellText(s string, from, i, end int, st codeState) string {
+	var out strings.Builder
+	upTo := func(i int) string { return out.String() + s[min(from, i):i] }
 	var sh shellText
 	quote, args := st.quote, st.inArguments()
 	var opener, closer byte // no literal we know: the text of a quote operator such as q{...}
@@ -514,6 +592,7 @@ func ghShellEnd(s string, i, end int, st codeState) int {
 		}
 	} else {
 		sh.open = append(sh.open, st.shell.open...)
+		sh.format = st.shell.format
 	}
 	sh.base = len(sh.open)
 	if sh.base > 0 { // the gh word itself is quoted
@@ -533,57 +612,67 @@ func ghShellEnd(s string, i, end int, st codeState) int {
 		if quote != "" && hasAt(s, i, quote) {
 			i += len(quote)
 			if quote == "\n" || !literalJoined(s, i, args) {
-				return i
+				return upTo(i)
 			}
 			quote = ""
 			for i < end { // the code between joined literals
 				if q := quoteAt(s, i); q != "" {
 					if nest == 0 {
 						quote = q
+						sh.format = formatAt(s, i)
 						i += len(q)
 						break
 					}
 					i = skipLiteral(s, i, end, q)
 					continue
 				}
+				if commentAt(s, i) {
+					out.WriteString(s[from:i])
+					for i < end && s[i] != '\n' {
+						i++
+					}
+					from = i
+					continue
+				}
 				switch s[i] {
 				case '(', '[', '{':
 					nest++
 				case ')', ']', '}':
-					if nest == 0 {
-						return i
+					if nest > 0 {
+						nest--
+					} else if s[i] != ')' || !bracketJoined(s, i+1) {
+						return upTo(i)
 					}
-					nest--
 				case ',', ';':
 					if nest == 0 {
-						return i
+						return upTo(i)
 					}
 				}
 				if nest == 0 && !args && codeStatementEnd(s, i) {
-					return i
+					return upTo(i)
 				}
 				i++
 			}
 			if quote == "" {
-				return end
+				return upTo(end)
 			}
 			continue
 		}
 		if closer != 0 && c == closer && len(sh.open) == sh.base {
 			if same == 0 {
-				return i
+				return upTo(i)
 			}
 			same--
 		} else if opener != '(' && opener != 0 && c == opener && len(sh.open) == sh.base {
 			same++
 		}
-		next, done := sh.step(s, i, end, quote != "")
+		next, done := sh.step(s, i, end, quote)
 		if done {
-			return i
+			return upTo(i)
 		}
 		i = next
 	}
-	return end
+	return upTo(end)
 }
 
 // ghWordsText returns the text of a gh call given as a list of words, as in ["gh","api"] or ("gh",["api"]): it ends
@@ -618,7 +707,7 @@ func ghWordsText(s string, from, i, end int, st codeState) string {
 				if argv && nest == 0 && s[i] == ']' && !joined(i+1) {
 					return out.String() + s[from:i]
 				}
-			} else if s[i] != ']' || !joined(i+1) {
+			} else if !(s[i] == ']' && joined(i+1) || s[i] == ')' && bracketJoined(s, i+1)) {
 				return out.String() + s[from:i]
 			} else if n := len(st.brackets); n > 0 { // ["gh", ...] + [...]
 				st.brackets = st.brackets[:n-1]
@@ -643,8 +732,11 @@ func ghWordsText(s string, from, i, end int, st codeState) string {
 // codeStatementEnd reports whether the code at i, outside any bracket, starts something other than the current call.
 func codeStatementEnd(s string, i int) bool {
 	switch s[i] {
-	case '\n':
-		return s[i-1] != '\\'
+	case '\n': // unless an operator before or after it continues the statement
+		last := strings.TrimRight(s[:i], " \t\r\n")
+		next := skipBlank(s, i, true)
+		return (last == "" || strings.IndexByte("\\+,.", last[len(last)-1]) < 0) &&
+			(next >= len(s) || strings.IndexByte("+,.", s[next]) < 0)
 	case '&', '|', '#':
 		return true
 	}

@@ -220,6 +220,10 @@ func TestInlineGhAPIMethodSameCall(t *testing.T) {
 		pyInline("# one ` here\nimport os\nos.system(\"gh api x -f a=b\"); print(\"-X GET\")"),
 		"python3 - <<'E'\nimport subprocess as s\ns.run([\"gh\",\"api\",\"x\", # don't\n\"-f\",\"a=b\"]); print(\"-X GET\")\nE",
 		pyInline(`import os; os.system("gh api repos/o/gh/x -f a=b; echo -X GET")`), // a gh word in the endpoint
+		pyInline(`import os; os.system("gh -H \"X-Note: status\" -X POST api x")`),  // a value that names a gh command
+		pyInline(`import subprocess as s; s.run(["gh","-q","run","-X","POST","api","x"])`),
+		"perl -e 'system \"gh\", \"api\", \"x\",\n \"-f\", \"a=b\"; print \"-X GET\";'",
+		pyInline("import os; os.system(\"gh api x -f a=b\" # not -X GET\n \"\")"),
 		// refused before T-0994 and still refused: the method is after the endpoint or in later code
 		pyInline(`import os; os.system("gh api x -f a=b -X POST")`),
 		pyInline(`import os; os.system("gh api -X GET y; gh api x -f a=b")`),
@@ -244,6 +248,22 @@ func TestInlineGhAPIMethodSameCall(t *testing.T) {
 		`perl -e 'system(q(gh api x -f a=b -X GET))'`,
 		`perl -e 'system q{gh api x -f a=b -X GET}'`,
 		pyInline(`import os; os.system("gh api repos/o/gh/x -f a=b -X GET; gh pr view 1")`),
+		// statements over several lines, comments, escapes, joined brackets and f-strings
+		"node -e 'const c = \"gh api x -f a=b\" +\n  \" -X GET\"; run(c)'",
+		"node -e 'const c = \"gh api x -f a=b\"\n  + \" -X GET\"; run(c)'",
+		"perl -e 'system \"gh\", \"api\", \"x\", \"-f\", \"a=b\",\n  \"-X\", \"GET\";'",
+		pyInline("import os; os.system(\"gh api x -f a=b\"  # query, text\n  \" -X GET\")"),
+		pyInline("import os; os.system(\"gh api x -f a=b\" +  # query, then method\n  \" -X GET\")"),
+		pyInline("import os; os.system(\"\"\"gh api x -f a=b \\\\\n -X GET\"\"\")"),
+		pyInline(`import os; os.system("gh api x -f a=b\;c -X GET")`),
+		"python3 - <<'E'\nimport os\nos.system(\"\"\"# don't cache\ngh api x -f 'a=b' -X GET\"\"\")\nE",
+		pyInline(`import subprocess as s, shlex; s.run(shlex.split("gh api x -f a=b") + ["-X","GET"])`),
+		pyInline(`import os; os.system(("gh api x -f a=b") + " -X GET")`),
+		pyInline(`import subprocess as s; s.run(("gh","api","x","-f","a=b") + ("-X","GET"))`),
+		pyInline(`import os; os.system(f"gh api x -f a={d["k"]} -X GET")`),
+		pyInline(`import os; os.system(f"gh api x -f a={n & 1} -X GET")`),
+		pyInline(`import os; os.system("bash -c \"gh api x -f \\\"a=b;c\\\" -X GET\"")`),
+		pyInline(`import os; os.system("gh api x -f a=b >| out -X GET")`),
 		pyInline(`import os; os.system("gh api x -f a=" + d["k"] + " -X GET")`),
 		pyInline(`import os; os.system("gh api x -f a=" + f("v; w") + " -X GET")`),
 		pyInline(`import os; os.system("v=\"$(gh api x -f \"a=b;c\" -X GET)\"")`),
