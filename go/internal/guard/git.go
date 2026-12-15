@@ -1328,6 +1328,7 @@ func (a *Analyzer) gitPinAliasRun(rest []string, sub, depth int) error {
 		return blockf("cannot parse git alias (" + err.Error() + ")")
 	}
 	words = append(words, rest[sub+1:]...)
+	defer a.gitPinCarryAliases(rest[:sub])()
 	i := 0
 	for i < len(words) && strings.HasPrefix(words[i], "-") {
 		if in(GitValueOpts, words[i]) {
@@ -1418,7 +1419,14 @@ func (a *Analyzer) gitPinAliasSource(assigns, words []string, stdin stdinChannel
 		names = append(names, words[1:]...)
 	}
 	if len(words) > 0 && in(gitPinVarSetters, words[0]) { // these set a variable from a value the guard does not follow
-		for _, x := range words[1:] {
+		for i, x := range words[1:] {
+			if words[0] == "printf" { // printf sets only the variable -v names
+				if attached, ok := strings.CutPrefix(x, "-v"); ok && i == 0 {
+					x = attached
+				} else if i != 1 || words[1] != "-v" {
+					continue
+				}
+			}
 			if strings.HasPrefix(x, "GIT_CONFIG_KEY_") || strings.HasPrefix(x, "GIT_CONFIG_PARAMETERS") {
 				return blockf(words[0] + " " + x + " could set a git alias: " + gitPinAliasAdvice)
 			}
@@ -1434,7 +1442,8 @@ func (a *Analyzer) gitPinAliasSource(assigns, words []string, stdin stdinChannel
 		hidden := false
 		switch {
 		case strings.ContainsAny(name, "$`{"): // export "$N=..." and brace words that build the name
-			hidden = strings.Contains(name, "GIT_CONFIG") || loadsAlias || gitPinKeyHidden(val)
+			hidden = strings.Contains(name, "GIT_CONFIG") || loadsAlias ||
+				gitPinKeyHidden(val) && (a.inFile || reXargsGitToken.MatchString(a.text)) // the variable ends with the call
 		case strings.HasPrefix(name, "GIT_CONFIG_KEY_"):
 			hidden = appended || gitPinKeyHidden(val) || loadsAlias
 		case name == "GIT_CONFIG_PARAMETERS":
@@ -1450,6 +1459,52 @@ func (a *Analyzer) gitPinAliasSource(assigns, words []string, stdin stdinChannel
 		return blockf(pyBasename(words[0]) + " in a git alias body takes its program from stdin: " + gitPinAliasAdvice)
 	}
 	return nil
+}
+
+// interactiveInterp reports whether python, pypy, lua or node gets -i: stdin is then read as code after the script, or
+// instead of it. Words after the script, or after python's -m or -c, belong to the program.
+func interactiveInterp(name string, args []string) bool {
+	value, last := "elr", "" // options that take a value; last: the rest of the line is the program's
+	if strings.HasPrefix(name, "py") {
+		value, last = "WX", "mc"
+	}
+	for i := 0; i < len(args) && strings.HasPrefix(args[i], "-"); i++ {
+		if args[i] == "--interactive" {
+			return true
+		}
+		if strings.HasPrefix(args[i], "--") {
+			continue
+		}
+		for k := 1; k < len(args[i]); k++ {
+			c := args[i][k]
+			if c == 'i' {
+				return true
+			}
+			if strings.IndexByte(last, c) >= 0 {
+				return false
+			}
+			if strings.IndexByte(value, c) >= 0 {
+				if k+1 == len(args[i]) {
+					i++ // the value is the next word
+				}
+				break
+			}
+		}
+	}
+	return false
+}
+
+// scriptFromParam reports whether the script file an interpreter runs is a parameter of the alias, which can be `-`.
+func scriptFromParam(args []string) bool {
+	for _, x := range args {
+		if !strings.HasPrefix(x, "-") {
+			return strings.HasPrefix(x, "$")
+		}
+		if strings.ContainsAny(x, "ceEmnpr") { // inline code, a module or an option value follows
+			return false
+		}
+	}
+	return false
 }
 
 // reShellName matches the shells of the rePrefixRunner family (mksh, yash, ksh93, tclsh8.6).
@@ -1518,7 +1573,10 @@ func readsProgramFromStdin(name string, args []string) bool {
 	if len(args) == 1 && (args[0] == "--version" || args[0] == "--help") {
 		return false
 	}
-	if reScriptFileName.MatchString(name) {
+	if reScriptFileName.MatchString(name) || name == "hash" {
+		return false
+	}
+	if strings.HasPrefix(name, "python") && len(args) == 1 && args[0] == "-V" {
 		return false
 	}
 	if in(stdinRunners, name) {
@@ -1531,19 +1589,20 @@ func readsProgramFromStdin(name string, args []string) bool {
 		return xargsRunsStdin(args)
 	}
 	if strings.HasPrefix(name, "python") || strings.HasPrefix(name, "pypy") || strings.HasPrefix(name, "lua") ||
-		strings.HasPrefix(name, "node") { // -i: after the script, or instead of it, stdin is read as code
-		for _, x := range args {
-			if x == "--interactive" || dashLetters(x, "i") {
-				return true
-			}
-			if !strings.HasPrefix(x, "-") {
-				break
-			}
+		strings.HasPrefix(name, "node") {
+		if interactiveInterp(name, args) {
+			return true
 		}
 	}
 	if inlineCodeInterp(name) {
+		if scriptFromParam(args) {
+			return true
+		}
 		if strings.HasPrefix(name, "python") && len(args) > 1 && args[0] == "-m" {
 			return in(stdinPyModules, args[1])
+		}
+		if strings.HasPrefix(name, "python") && len(args) > 0 && len(args[0]) > 2 && strings.HasPrefix(args[0], "-m") {
+			return in(stdinPyModules, args[0][2:])
 		}
 		return stdinProgram(name, args)
 	}

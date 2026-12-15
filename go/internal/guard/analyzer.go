@@ -775,6 +775,7 @@ func (a *Analyzer) priv(words []string, depth int, piped bool, hstrs []string) e
 // gitPriv is a port of Analyzer.git_priv: git runs shell text from `-c alias.x=!cmd`, `-c core.pager=cmd` and
 // `git config <key> <value>`.
 func (a *Analyzer) gitPriv(rest []string, depth int) error {
+	defer a.gitPinCarryAliases(rest)() // git hands its `-c` aliases to the pager, editor and ssh commands it starts
 	var pairs []string
 	for j := 0; j+1 < len(rest); j++ {
 		if rest[j] == "-c" {

@@ -971,6 +971,13 @@ func TestGitPushPinAliasUnreadable(t *testing.T) {
 		"git -c 'alias.x=!python3 -i ok.py' x < f",
 		"git -c 'alias.x=!lua -i ok.lua' x < f",
 		"git -c 'alias.x=!python3 -m pdb ok.py' x < f",
+		// T-1015: sibling aliases, options before -i, a script named by a parameter
+		"git -c alias.y=subtree -c \"alias.x=rebase -x 'git y push origin main'\" x HEAD~1",
+		"git -c alias.y=subtree -c core.pager='git y push origin main' log",
+		"git -c 'alias.x=!python3 -W ignore -i ok.py' x < f",
+		"git -c 'alias.x=!python3 $1' x - < f",
+		"printf -vGIT_CONFIG_KEY_0 alias.x; export GIT_CONFIG_KEY_0; git x origin main",
+		"export \"$K=$V\"; git x origin main",
 	}
 	writeFile(t, f.wt, "e.sh", "git -c \"alias.x=!git log $1\" x\n")
 	writeFile(t, f.wt, "ok.sh", "git status\n")
@@ -995,6 +1002,13 @@ func TestGitPushPinAliasUnreadable(t *testing.T) {
 		"git -c 'alias.x=submodule foreach' x git status",
 		"git -c 'alias.x=-c core.pager=cat log' x",
 		"git -c 'alias.x=!./ok.sh' x",
+		"printf '%s' GIT_CONFIG_KEY_0",
+		"export \"$K=$V\"",
+		"git -c 'alias.x=!python3 -mpip list' x",
+		"git -c 'alias.x=!python3 -Wignore ok.py' x",
+		"git -c 'alias.x=!python3 -V' x",
+		"git -c 'alias.x=!hash -r' x",
+		"git -c 'alias.x=!python3 ok.py $1' x a",
 		"git -c 'alias.x=!sh ok.sh' x",
 		"git -c 'alias.x=!sed -n 1p f' x",
 		"git -c 'alias.x=!git ls-files | xargs env LC_ALL=C wc -l' x",
