@@ -894,7 +894,7 @@ func findOverrule(task string, answered []Ask, approvals []givenApproval) *overr
 			}
 		}
 		for _, b := range answered {
-			if b.Task != task || own[b.ID] || !mayApproveHold(b.AnsweredBy, hold) || (approves(b.Answer) && !(limitHeld(hold) && viaBossUnapproved(b))) {
+			if b.Task != task || own[b.ID] || ranMerge(b) || !mayApproveHold(b.AnsweredBy, hold) || (approves(b.Answer) && !(limitHeld(hold) && viaBossUnapproved(b))) {
 				continue
 			}
 			if at, err := time.Parse(time.RFC3339, b.Answered); err == nil && at.Before(newest) {
@@ -904,6 +904,13 @@ func findOverrule(task string, answered []Ask, approvals []givenApproval) *overr
 		}
 	}
 	return found
+}
+
+// ranMerge reports whether an answer is the owner's yes to a proposed merge command that ran (AnswerAction): it is
+// recorded after the approval that the command gave, and it does not take that approval back.
+func ranMerge(a Ask) bool {
+	args := ActionArgs(a)
+	return len(args) > 1 && args[0] == "merge" && args[1] == a.Task && a.AnsweredBy == "owner" && strings.HasSuffix(a.Answer, ranAction(args))
 }
 
 // askApproval reads the approval an answered held question gave. hold is the hold it approved when the caller knows it
@@ -2046,6 +2053,13 @@ func (r *Runner) MergeDecision(run *Run) (MergeInput, MergeDecision, error) {
 		d = MergeDecision{"hold", wait}
 	} else if len(limits) > 0 && !(d.Action == "merge" && approvedHold(run, in.Head, limits)) {
 		ha := run.HeldApproval
+		if ha != nil && in.PRState == "OPEN" { // an approval of an earlier head, before it is said to carry over
+			if o, err := r.overruledApproval(run, in.Head, true); err != nil {
+				return in, MergeDecision{"hold", strings.TrimPrefix(overruleWait, "hold: ") + err.Error()}, nil
+			} else if o != nil {
+				return in, MergeDecision{"hold", baseHold(o.approval.Hold) + o.note()}, nil
+			}
+		}
 		carry := d.Action == "merge" && ha != nil && ha.Head != in.Head && baseHold(ha.Hold) == "T3 hard limits: "+strings.Join(limitList(limits), "; ")
 		d = MergeDecision{"block", "T3 hard limits: " + strings.Join(limitList(limits), "; ") + "; the owner merges"}
 		if carry {

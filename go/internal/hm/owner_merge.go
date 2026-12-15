@@ -409,7 +409,7 @@ func (r *Runner) approveByCommand(run *Run, head, verdict, ref, answer, by, via,
 		}
 		r.approveHeld(run, head)
 		if run.State == Held { // an unused approval must not merge on a later pass: retire it and ask again
-			if _, err := s.db.Exec(`UPDATE hm_asks SET ref='superseded:' || id || ':' || ref WHERE id=?`, a.ID); err != nil {
+			if _, err := s.db.Exec(`UPDATE hm_asks SET ref='superseded:' || id || ':' || ref WHERE id=? AND ref NOT LIKE 'superseded:%'`, a.ID); err != nil {
 				return err
 			}
 			r.fileHeldAsk(s, run, run.MergeHold)

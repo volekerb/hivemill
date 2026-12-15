@@ -271,6 +271,9 @@ func TestLaterAnswerOverrulesApproval(t *testing.T) {
 				t.Fatalf("not refreshed: %s %q at %.12s", c.run.State, c.run.MergeHold, c.run.Head)
 			}
 			id := c.other(t, c.run.Task, "owner", no, 10)
+			if _, d, err := c.r.MergeDecision(c.run); err != nil || d.Action != "hold" || !strings.Contains(d.Why, fmt.Sprintf("question #%d ", id)) {
+				t.Fatalf("the dry run says %+v %v", d, err)
+			}
 			c.pass(t)
 			c.overruled(t, id)
 			c.approveAgain(t, "owner")
@@ -468,6 +471,29 @@ func TestApprovalStaysInForce(t *testing.T) {
 			c.stays(t)
 		})
 	}
+	// the boss proposes a merge command, the owner says yes, the command approves the hold and its answer is stored last
+	t.Run("the owner's yes to the merge command that ran", func(t *testing.T) {
+		t.Parallel()
+		c := judgeHold(t, "owner")
+		c.merging(t)
+		args := []string{"merge", c.run.Task}
+		id := c.other(t, c.run.Task, "owner", OwnerViaBoss("yes", "yes"+ranAction(args)), 10)
+		if _, err := c.s.db.Exec(`UPDATE hm_asks SET action=? WHERE id=?`, EncodeAction(args), id); err != nil {
+			t.Fatal(err)
+		}
+		c.stays(t)
+	})
+	t.Run("a no to a proposed merge command does overrule", func(t *testing.T) {
+		t.Parallel()
+		c := judgeHold(t, "owner")
+		c.merging(t)
+		id := c.other(t, c.run.Task, "owner", OwnerViaBoss("no", "not yet"), 10)
+		if _, err := c.s.db.Exec(`UPDATE hm_asks SET action=? WHERE id=?`, EncodeAction([]string{"merge", c.run.Task}), id); err != nil {
+			t.Fatal(err)
+		}
+		c.pass(t)
+		c.overruled(t, id)
+	})
 	t.Run("a boss answer does overrule a limit the boss may settle", func(t *testing.T) {
 		t.Parallel()
 		c := bossLimit(t)
