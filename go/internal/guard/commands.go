@@ -1482,10 +1482,10 @@ func (a *Analyzer) read(path string) (string, error) {
 
 // fileText scans the text of a script file. inFile tells the alias check that a.text is not that text (T-1015).
 func (a *Analyzer) fileText(text string, depth int) error {
-	outer := a.inFile
-	a.inFile = true
+	outer, outerSrc := a.inFile, a.fileSrc
+	a.inFile, a.fileSrc = true, outerSrc+"\n"+text
 	err := a.script(text, depth+1)
-	a.inFile = outer
+	a.inFile, a.fileSrc = outer, outerSrc
 	return err
 }
 

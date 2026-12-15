@@ -2,6 +2,7 @@ package guard
 
 import (
 	"os"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -52,8 +53,12 @@ type Analyzer struct {
 	pipeSrc          string              // set in script() for echo|printf|cat pipe literals (T-0882)
 	inGitAlias       bool                // script() is scanning the shell body of a `git -c` alias (T-1015)
 	inFile           bool                // script() is scanning a script file, not the text of the call (T-1015)
+	fileSrc          string              // the text of those script files (T-1015)
 	gitAliases       map[string]struct{} // lower-case aliases an enclosing git command sets with `-c` (T-1015)
 }
+
+// reOtherFdHeredoc matches a heredoc or here-string on a descriptor other than stdin (T-1015).
+var reOtherFdHeredoc = regexp.MustCompile(`(?:^|[^\w$])(?:0*[1-9][0-9]*|\{\w+\})<<`)
 
 // NewAnalyzer is a port of Analyzer.__init__.
 // Python's `cwd or os.getcwd()` raises when the cwd is gone; that is exit 2, so an error here is a block.
@@ -361,8 +366,9 @@ func (a *Analyzer) script(text string, depth int) error {
 		target string
 	}
 	var reds []red
-	hds := map[int][]string{}  // T-0882: heredoc bodies join the here-string stdin channel
-	replaced := map[int]bool{} // T-1015: an input redirect after the here-string or heredoc of that command
+	hds := map[int][]string{}                                                      // T-0882: heredoc bodies join the here-string stdin channel
+	replaced := map[int]bool{}                                                     // T-1015: an input redirect after the here-string or heredoc of that command
+	otherFd := a.inGitAlias && reOtherFdHeredoc.MatchString(a.text+"\n"+a.fileSrc) // an alias body has lost the descriptor
 	slotPop := 0
 	var stack []pcmd
 	assignOrReserved := func(w string) bool { return IsAssign(w) || in(Reserved, w) }
@@ -517,7 +523,7 @@ func (a *Analyzer) script(text string, depth int) error {
 		}
 		a.pipeSrc = pipeSrc
 		stdinHS := append(append([]string{}, c.hs...), hds[n]...)
-		chin := &stdinChannel{piped: c.piped, hs: stdinHS, pipe: pipeSrc, replaced: replaced[n]}
+		chin := &stdinChannel{piped: c.piped, hs: stdinHS, pipe: pipeSrc, replaced: replaced[n] || otherFd}
 		if err := a.soft(a.cmd(c.words, depth, c.piped, false, c.hs, nil, chin)); err != nil {
 			return err
 		}

@@ -726,7 +726,7 @@ func (a *Analyzer) gitPersist(rest []string, depth int) error {
 	}
 	for _, al := range aliases {
 		var used []string
-		if i < len(rest) && strings.EqualFold(rest[i], al.name) { // git ignores the case of an alias name
+		if i < len(rest) && (rest[i] == al.name || a.Role == "coder" && strings.EqualFold(rest[i], al.name)) { // git ignores the case of an alias name
 			used = rest[i+1:]
 		}
 		if strings.HasPrefix(al.body, "!") {
@@ -735,7 +735,8 @@ func (a *Analyzer) gitPersist(rest []string, depth int) error {
 				parts = append(parts, shlex.Quote(u))
 			}
 			bodies := []string{strings.Join(parts, " ")}
-			if len(used) > 0 && rest[i] != al.name { // only the case differs: the body alone stays checked too
+			if len(used) > 0 && (rest[i] != al.name || a.Role == "coder" && strings.Contains(al.body, "<<")) {
+				// only the case differs, or the arguments hide that a here-string is the program: check the body alone too
 				bodies = append(bodies, al.body[1:])
 			}
 			for _, b := range bodies {
@@ -1427,15 +1428,26 @@ func (a *Analyzer) gitPinAliasSource(assigns, words []string, stdin stdinChannel
 					continue
 				}
 			}
-			if strings.HasPrefix(x, "GIT_CONFIG_KEY_") || strings.HasPrefix(x, "GIT_CONFIG_PARAMETERS") {
+			if gitPinConfigVar(x) {
 				return blockf(words[0] + " " + x + " could set a git alias: " + gitPinAliasAdvice)
 			}
+		}
+	}
+	for _, x := range append(append([]string(nil), assigns...), words...) {
+		if reGitPinExpandAssign.MatchString(x) {
+			return blockf("an expansion that assigns a git config variable could set a git alias: " + gitPinAliasAdvice)
 		}
 	}
 	for _, x := range names {
 		name, val, ok := strings.Cut(x, "=")
 		if !ok {
+			if gitPinConfigVar(x) { // export NAME: something set the value before, out of the guard's sight
+				return blockf("exporting " + x + " without its value could set a git alias: " + gitPinAliasAdvice)
+			}
 			continue
+		}
+		if gitPinConfigVar(val) { // a variable or nameref that holds the name sets it indirectly
+			return blockf(name + " names " + val + ", which could set a git alias: " + gitPinAliasAdvice)
 		}
 		name, appended := strings.CutSuffix(name, "+")
 		loadsAlias := reGitAliasAssign.MatchString(val) || strings.HasPrefix(strings.ToLower(val), "include")
@@ -1443,7 +1455,7 @@ func (a *Analyzer) gitPinAliasSource(assigns, words []string, stdin stdinChannel
 		switch {
 		case strings.ContainsAny(name, "$`{"): // export "$N=..." and brace words that build the name
 			hidden = strings.Contains(name, "GIT_CONFIG") || loadsAlias ||
-				gitPinKeyHidden(val) && (a.inFile || reXargsGitToken.MatchString(a.text)) // the variable ends with the call
+				gitPinKeyHidden(val) && reXargsGitToken.MatchString(a.text+"\n"+a.fileSrc) // the variable ends with the call
 		case strings.HasPrefix(name, "GIT_CONFIG_KEY_"):
 			hidden = appended || gitPinKeyHidden(val) || loadsAlias
 		case name == "GIT_CONFIG_PARAMETERS":
@@ -1455,7 +1467,8 @@ func (a *Analyzer) gitPinAliasSource(assigns, words []string, stdin stdinChannel
 			return blockf(name + " that sets, or could set, a git alias: " + gitPinAliasAdvice)
 		}
 	}
-	if a.inGitAlias && (len(stdin.hs) == 0 || stdin.replaced) && len(words) > 0 && readsProgramFromStdin(pyBasename(words[0]), words[1:]) {
+	unread := len(stdin.hs) == 0 || stdin.replaced || anyOf(stdin.hs, func(t string) bool { return strings.ContainsAny(t, "$`") })
+	if a.inGitAlias && unread && len(words) > 0 && readsProgramFromStdin(pyBasename(words[0]), words[1:]) {
 		return blockf(pyBasename(words[0]) + " in a git alias body takes its program from stdin: " + gitPinAliasAdvice)
 	}
 	return nil
@@ -1494,17 +1507,68 @@ func interactiveInterp(name string, args []string) bool {
 	return false
 }
 
+// gitPinConfigVar reports whether x starts with the name of a variable that gives git a config key.
+func gitPinConfigVar(x string) bool {
+	return strings.HasPrefix(x, "GIT_CONFIG_KEY_") || strings.HasPrefix(x, "GIT_CONFIG_PARAMETERS")
+}
+
+// reGitPinExpandAssign matches an expansion that assigns such a variable: the := and = forms inside braces.
+var reGitPinExpandAssign = regexp.MustCompile(`\$\{(?:GIT_CONFIG_KEY_[A-Za-z0-9_]*|GIT_CONFIG_PARAMETERS):?=`)
+
+// programUnread reports whether a program file operand is stdin, or holds an expansion that can name it.
+func programUnread(x string) bool {
+	return x == "-" || strings.ContainsAny(x, "$`") || x != "" && rePTStdinPath.MatchString(ptNormpath(x))
+}
+
 // scriptFromParam reports whether the script file an interpreter runs is a parameter of the alias, which can be `-`.
-func scriptFromParam(args []string) bool {
-	for _, x := range args {
-		if !strings.HasPrefix(x, "-") {
-			return strings.HasPrefix(x, "$")
+// Options it does not know may take a value, so after one any parameter counts.
+func scriptFromParam(name string, args []string) bool {
+	if strings.HasPrefix(name, "nodejs") {
+		name = "node"
+	}
+	si, _, unknown := InterpArgs(name, args)
+	if unknown {
+		return anyOf(args, programUnread)
+	}
+	return si >= 0 && programUnread(args[si])
+}
+
+// otherInterpStdin is readsProgramFromStdin for the interpreters inlineCodeInterp leaves out (lua, php, deno, java).
+func otherInterpStdin(name string, args []string) bool {
+	if anyOf(args, func(x string) bool { return x == "-" || rePTStdinPath.MatchString(ptNormpath(x)) }) {
+		return true
+	}
+	php := strings.HasPrefix(name, "php")
+	for i, x := range args {
+		if php && (x == "-f" || x == "-F") && i+1 < len(args) {
+			return programUnread(args[i+1])
 		}
-		if strings.ContainsAny(x, "ceEmnpr") { // inline code, a module or an option value follows
+	}
+	if si, ci, unknown := InterpArgs(name, args); !unknown {
+		if si < 0 && ci < 0 {
+			return true
+		}
+		if php && ci >= 0 { // the words after php -r are data
 			return false
 		}
 	}
-	return false
+	afterOpt, program := false, false // the word before is an option that may take this one; it names the program
+	operand := false
+	for _, x := range args {
+		if strings.HasPrefix(x, "-") {
+			afterOpt, program = true, x == "-jar" || x == "-f" || x == "-m"
+			continue
+		}
+		if programUnread(x) {
+			return true
+		}
+		operand = true
+		if x != "run" && (!afterOpt || program) {
+			break
+		}
+		afterOpt = false
+	}
+	return !operand
 }
 
 // reShellName matches the shells of the rePrefixRunner family (mksh, yash, ksh93, tclsh8.6).
@@ -1517,7 +1581,21 @@ var reScriptFileName = regexp.MustCompile(`\.[a-z]*sh$`)
 var stdinPyModules = set("code", "asyncio", "IPython", "ptpython", "bpython", "pdb")
 
 // stdinRunners run each line of stdin as a command, or an editor script that can.
-var stdinRunners = set("at", "batch", "ed", "ex")
+var stdinRunners = set("at", "batch", "ed", "ex", "gdb", "lldb", "dc", "ftp", "sftp", "lftp")
+
+// stdinREPLs read code from stdin unless their first word is a script or -c or -m with its value.
+var stdinREPLs = set("ipython", "bpython", "ptpython", "ptipython", "irb", "pry", "ghci", "iex", "gnuplot", "octave", "m4")
+
+// replReadsStdin reports whether a stdinREPLs command reads its code from stdin.
+func replReadsStdin(args []string) bool {
+	if len(args) == 0 || programUnread(args[0]) || anyOf(args, func(x string) bool { return x == "-i" }) {
+		return true
+	}
+	if args[0] == "-c" || args[0] == "-m" {
+		return len(args) == 1 || args[0] == "-m" && in(stdinPyModules, args[1])
+	}
+	return strings.HasPrefix(args[0], "-")
+}
 
 // gitPinVarSetters set the variable a later word names.
 var gitPinVarSetters = set("read", "printf", "mapfile", "readarray", "for", "select")
@@ -1525,20 +1603,118 @@ var gitPinVarSetters = set("read", "printf", "mapfile", "readarray", "for", "sel
 // xargsPassOn are the commands that run their own first argument: after xargs that argument can come from stdin.
 var xargsPassOn = set("env", "nice", "nohup", "timeout", "command", "exec", "setsid", "stdbuf", "ionice", "time", "heavy")
 
-// xargsRunsStdin reports whether the command xargs starts is only a wrapper, so that stdin names the real command.
-func xargsRunsStdin(args []string) bool {
-	for i, x := range args {
-		if !in(xargsPassOn, pyBasename(x)) {
-			continue
-		}
-		for _, y := range args[i+1:] {
-			if !strings.HasPrefix(y, "-") && !IsAssign(y) && !isDurationWord(y) && !in(xargsPassOn, pyBasename(y)) {
-				return false
+// xargsPassOnOpts are the options of the xargsPassOn commands that wrapOptModels leaves out.
+var xargsPassOnOpts = map[string]wrapOptModel{
+	"command": {value: set(), flag: set("-p")},
+	"setsid":  {value: set(), flag: set("-c", "-f", "-w", "--ctty", "--fork", "--wait")},
+	"ionice":  {value: set("-c", "-n", "--class", "--classdata"), flag: set("-t", "--ignore")},
+	"time":    {value: set("-f", "-o", "--format", "--output"), flag: set("-p", "-v", "-a", "-q", "--portability", "--verbose", "--append", "--quiet")},
+}
+
+// xargsOpts and parallelOpts are the options before the command word.
+var xargsOpts = wrapOptModel{
+	value: set("-I", "-J", "-n", "-P", "-d", "-L", "-s", "-E", "-a", "-R", "-S", "--max-args", "--max-procs",
+		"--delimiter", "--max-chars", "--arg-file", "--process-slot-var"),
+	flag: set("-0", "-r", "-t", "-p", "-x", "-o", "-i", "-e", "-l", "--null", "--no-run-if-empty", "--verbose",
+		"--interactive", "--exit", "--open-tty", "--replace", "--eof", "--max-lines", "--show-limits"),
+}
+
+var parallelOpts = wrapOptModel{
+	value: set("-j", "-P", "-n", "-N", "-L", "-I", "-d", "-a", "-C", "-S", "-s", "--jobs", "--max-procs", "--procs",
+		"--max-args", "--max-replace-args", "--max-chars", "--delimiter", "--arg-file", "--joblog", "--results",
+		"--timeout", "--delay", "--retries", "--halt", "--halt-on-error", "--colsep", "--tagstring", "--load",
+		"--memfree", "--nice", "--workdir", "--wd", "--tmpdir", "--sshlogin", "--env", "--block", "--recstart",
+		"--recend", "--arg-sep", "--arg-file-sep"),
+	flag: set("-0", "-k", "-u", "-t", "-v", "-m", "-X", "-x", "-r", "-q", "--null", "--keep-order", "--ungroup",
+		"--group", "--line-buffer", "--linebuffer", "--lb", "--verbose", "--xargs", "--no-run-if-empty", "--quote",
+		"--bar", "--eta", "--progress", "--dry-run", "--dryrun", "--tag", "--pipe", "--silent", "--no-notice",
+		"--will-cite", "--shuf", "--resume", "--resume-failed", "--files", "--plain"),
+}
+
+// skipOpts returns the index of the first word of args after the options of m, and false for an option m does not hold.
+func skipOpts(m wrapOptModel, args []string) (int, bool) {
+	for i := 0; i < len(args); i++ {
+		x := args[i]
+		long, _, hasVal := strings.Cut(x, "=")
+		switch {
+		case x == "--":
+			return i + 1, true
+		case !strings.HasPrefix(x, "-") || x == "-":
+			return i, true
+		case in(m.value, x):
+			i++
+		case in(m.flag, x):
+		case strings.HasPrefix(x, "--") && hasVal && (in(m.value, long) || in(m.flag, long)):
+		case !strings.HasPrefix(x, "--") && len(x) > 2 && (in(m.value, x[:2]) || in(m.flag, x[:2])): // -n4, -0r, -I%
+			if in(m.flag, x[:2]) && in(m.value, "-"+x[len(x)-1:]) && !strings.HasPrefix(x, "-i") { // -0n 4
+				i++
 			}
+		default:
+			return i, false
 		}
+	}
+	return len(args), true
+}
+
+// wordsRunStdin reports whether the command that xargs or parallel starts, cmd, is named by what stdin holds: only
+// wrappers are left, the word is a replacement string (repl) or dynamic, or a wrapper option is not known.
+func wordsRunStdin(cmd []string, repl string) bool {
+	for len(cmd) > 0 {
+		if f := strings.Fields(cmd[0]); len(f) > 1 { // parallel takes the whole command as one word
+			cmd = append(f, cmd[1:]...)
+		}
+		w, name := cmd[0], pyBasename(cmd[0])
+		if strings.ContainsAny(w, "{$`") || repl != "" && strings.Contains(w, repl) {
+			return true
+		}
+		if !in(xargsPassOn, name) {
+			return false
+		}
+		m, ok := wrapOptModels[name]
+		if !ok {
+			m = xargsPassOnOpts[name]
+		}
+		args := cmd[1:]
+		if name == "nice" && len(args) > 0 && len(args[0]) > 1 && args[0][0] == '-' && allDigits(args[0][1:]) {
+			args = args[1:]
+		}
+		k, known := skipOpts(m, args)
+		if !known {
+			return true
+		}
+		for name == "env" && k < len(args) && IsAssign(args[k]) {
+			k++
+		}
+		if name == "timeout" {
+			k++ // the duration
+		}
+		cmd = args[min(k, len(args)):]
+	}
+	return true
+}
+
+// xargsRunsStdin reports whether stdin names the command xargs or parallel starts. Without a command xargs runs echo,
+// and parallel runs each line.
+func xargsRunsStdin(m wrapOptModel, args []string, bare bool) bool {
+	k, known := skipOpts(m, args)
+	if !known {
 		return true
 	}
-	return false
+	if k >= len(args) || strings.HasPrefix(args[k], ":::") {
+		return bare
+	}
+	repl := ""
+	for i, x := range args[:k] {
+		switch {
+		case x == "-I" || x == "-J":
+			repl = args[i+1]
+		case strings.HasPrefix(x, "-I") || strings.HasPrefix(x, "-J") || strings.HasPrefix(x, "-i"):
+			repl = x[2:]
+		case strings.HasPrefix(x, "--replace="):
+			repl = x[len("--replace="):]
+		}
+	}
+	return wordsRunStdin(args[k:], repl)
 }
 
 // programFileOpt is the value of the option x when it names the program file: -f, also at the end of a cluster of
@@ -1582,11 +1758,20 @@ func readsProgramFromStdin(name string, args []string) bool {
 	if in(stdinRunners, name) {
 		return true
 	}
+	if in(stdinREPLs, trimDigitsDots(name)) {
+		return replReadsStdin(args)
+	}
+	switch name {
+	case "script": // without a command it starts a shell
+		return !anyOf(args, func(x string) bool { return dashLetters(x, "c") || strings.HasPrefix(x, "--command") })
+	case "vi", "vim", "nvim", "view": // ex mode reads its commands from stdin
+		return anyOf(args, func(x string) bool { return dashLetters(x, "eE") })
+	}
 	if name == "parallel" {
-		return allOf(args, func(x string) bool { return strings.HasPrefix(x, "-") || isDurationWord(x) })
+		return xargsRunsStdin(parallelOpts, args, true)
 	}
 	if name == "xargs" {
-		return xargsRunsStdin(args)
+		return xargsRunsStdin(xargsOpts, args, false)
 	}
 	if strings.HasPrefix(name, "python") || strings.HasPrefix(name, "pypy") || strings.HasPrefix(name, "lua") ||
 		strings.HasPrefix(name, "node") {
@@ -1595,7 +1780,7 @@ func readsProgramFromStdin(name string, args []string) bool {
 		}
 	}
 	if inlineCodeInterp(name) {
-		if scriptFromParam(args) {
+		if scriptFromParam(name, args) {
 			return true
 		}
 		if strings.HasPrefix(name, "python") && len(args) > 1 && args[0] == "-m" {
@@ -1607,7 +1792,7 @@ func readsProgramFromStdin(name string, args []string) bool {
 		return stdinProgram(name, args)
 	}
 	if name == "source" || name == "." {
-		return len(args) > 0 && rePTStdinPath.MatchString(ptNormpath(args[0]))
+		return len(args) > 0 && programUnread(args[0])
 	}
 	if in(Awks, name) || name == "make" || name == "gmake" || name == "sed" { // an option that names the program file
 		for i, x := range args {
@@ -1616,7 +1801,7 @@ func readsProgramFromStdin(name string, args []string) bool {
 				next = args[i+1]
 			}
 			val := programFileOpt(x, next, in(Awks, name))
-			if val == "-" || (val != "" && rePTStdinPath.MatchString(ptNormpath(val))) {
+			if programUnread(val) {
 				return true
 			}
 		}
@@ -1624,14 +1809,7 @@ func readsProgramFromStdin(name string, args []string) bool {
 	}
 	shell := in(Shells, name) || reShellName.MatchString(name)
 	if !shell && (interpreterFull(name) || rePrefixRunner.MatchString(name)) { // no operand, or `-`
-		operand := false
-		for _, x := range args {
-			if x == "-" || rePTStdinPath.MatchString(ptNormpath(x)) {
-				return true
-			}
-			operand = operand || !strings.HasPrefix(x, "-")
-		}
-		return !operand
+		return otherInterpStdin(name, args)
 	}
 	if !shell {
 		return false
@@ -1640,7 +1818,7 @@ func readsProgramFromStdin(name string, args []string) bool {
 		x := args[i]
 		switch {
 		case x == "-" || x == "--": // end of options: the next word is the script
-			return i+1 >= len(args) || rePTStdinPath.MatchString(ptNormpath(args[i+1]))
+			return i+1 >= len(args) || programUnread(args[i+1])
 		case x == "--rcfile" || x == "--init-file":
 			i++
 		case strings.HasPrefix(x, "--"):
@@ -1653,7 +1831,7 @@ func readsProgramFromStdin(name string, args []string) bool {
 				i++
 			}
 		default:
-			return rePTStdinPath.MatchString(ptNormpath(x))
+			return programUnread(x)
 		}
 	}
 	return true
