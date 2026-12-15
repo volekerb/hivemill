@@ -32,7 +32,8 @@ type Run struct {
 	LastGuardBlock                                            string        `json:",omitempty"` // identity of the last handled guard denial
 	GuardBlocks                                               int           `json:",omitempty"` // distinct denials, separate from judge rounds
 	TierApproved                                              string        `json:",omitempty"` // head whose tier hold the owner approved
-	LastApproval                                              *HeldApproval `json:",omitempty"` // the newest approval of a judge HOLD or a tier hold (TierApproved)
+	TierApproval                                              *HeldApproval `json:",omitempty"` // the approval behind TierApproved
+	JudgeApproval                                             *HeldApproval `json:",omitempty"` // the newest approval of a judge HOLD
 	HeldAnswer                                                int64         `json:",omitempty"` // last durably claimed corrective answer
 	HeldApproval                                              *HeldApproval `json:",omitempty"` // the owner's approval of a T3 hard-limit hold
 	OwnerMerge                                                string        `json:",omitempty"` // the owner's words of `hivemill merge T --owner-words`, or bossMergePrefix and the boss's reason of a boss merge
@@ -184,8 +185,10 @@ CREATE TABLE IF NOT EXISTS hm_project (id TEXT PRIMARY KEY, sensitive_paths TEXT
 CREATE TABLE IF NOT EXISTS hm_asks (id INTEGER PRIMARY KEY AUTOINCREMENT, ref TEXT NOT NULL DEFAULT '', project TEXT NOT NULL DEFAULT '',
   goal TEXT NOT NULL DEFAULT '', task TEXT NOT NULL DEFAULT '', question TEXT NOT NULL, asked_by TEXT NOT NULL, asked TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'open', answer TEXT NOT NULL DEFAULT '', answered_by TEXT NOT NULL DEFAULT '', answered TEXT NOT NULL DEFAULT '',
-  approved_head TEXT NOT NULL DEFAULT '', action TEXT NOT NULL DEFAULT '', to_role TEXT NOT NULL DEFAULT 'owner', owner_item INTEGER NOT NULL DEFAULT 0);
+  approved_head TEXT NOT NULL DEFAULT '', action TEXT NOT NULL DEFAULT '', to_role TEXT NOT NULL DEFAULT 'owner', owner_item INTEGER NOT NULL DEFAULT 0,
+  action_ran TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS hm_asks_status ON hm_asks(status);
+CREATE INDEX IF NOT EXISTS hm_asks_task ON hm_asks(task, status);
 CREATE TABLE IF NOT EXISTS planner_work (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, ref TEXT NOT NULL,
   opened TEXT NOT NULL, delivered TEXT, attempts INTEGER NOT NULL DEFAULT 0, closed TEXT, close_reason TEXT);
 CREATE UNIQUE INDEX IF NOT EXISTS planner_work_open ON planner_work(kind, ref) WHERE closed IS NULL;
@@ -248,6 +251,10 @@ func OpenSQLite(path string) (*SQLite, error) {
 	if err := addAskRoute(db); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("cannot add hm_asks.to_role in %s: %w", path, err)
+	}
+	if err := addAskActionRan(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("cannot add hm_asks.action_ran in %s: %w", path, err)
 	}
 	if err := addGoalTokenLimit(db); err != nil {
 		db.Close()
@@ -329,6 +336,20 @@ func addAskAction(db *sql.DB) error {
 		return err
 	}
 	_, err := db.Exec(`ALTER TABLE hm_asks ADD COLUMN action TEXT NOT NULL DEFAULT ''`)
+	if err != nil && strings.Contains(err.Error(), "duplicate column") {
+		return nil
+	}
+	return err
+}
+
+// addAskActionRan adds hm_asks.action_ran to a DB that has the table without it: no answer before it has the marker.
+func addAskActionRan(db *sql.DB) error {
+	var cols, have int
+	const q = `SELECT COUNT(*), COALESCE(SUM(name='action_ran'),0) FROM pragma_table_info('hm_asks')`
+	if err := db.QueryRow(q).Scan(&cols, &have); err != nil || cols == 0 || have > 0 {
+		return err
+	}
+	_, err := db.Exec(`ALTER TABLE hm_asks ADD COLUMN action_ran TEXT NOT NULL DEFAULT ''`)
 	if err != nil && strings.Contains(err.Error(), "duplicate column") {
 		return nil
 	}
@@ -1337,14 +1358,16 @@ type Ask struct {
 	// the filer did not name one.
 	To        string
 	OwnerItem int
+	// ActionRan is the marker that Action ran: the answer AnswerAction records for it, which only that code stores.
+	ActionRan string
 }
 
-const askCols = `id, ref, project, goal, task, question, asked_by, asked, status, answer, answered_by, answered, approved_head, action, to_role, owner_item`
+const askCols = `id, ref, project, goal, task, question, asked_by, asked, status, answer, answered_by, answered, approved_head, action, to_role, owner_item, action_ran`
 
 func scanAsk(sc interface{ Scan(...any) error }) (*Ask, error) {
 	var a Ask
 	err := sc.Scan(&a.ID, &a.Ref, &a.Project, &a.Goal, &a.Task, &a.Question, &a.AskedBy, &a.Asked, &a.Status, &a.Answer, &a.AnsweredBy,
-		&a.Answered, &a.ApprovedHead, &a.Action, &a.To, &a.OwnerItem)
+		&a.Answered, &a.ApprovedHead, &a.Action, &a.To, &a.OwnerItem, &a.ActionRan)
 	return &a, err
 }
 
@@ -1381,7 +1404,16 @@ func (s *SQLite) Ask(id int64) (*Ask, error) {
 
 // Asks lists owner questions of one status ("" = all), oldest first.
 func (s *SQLite) Asks(status string) ([]Ask, error) {
-	rows, err := s.db.Query(`SELECT `+askCols+` FROM hm_asks WHERE ?='' OR status=? ORDER BY id`, status, status)
+	return s.asksWhere(`?='' OR status=?`, status, status)
+}
+
+// AnsweredAsks lists the answered questions of one task, oldest first.
+func (s *SQLite) AnsweredAsks(task string) ([]Ask, error) {
+	return s.asksWhere(`task=? AND status='answered'`, task)
+}
+
+func (s *SQLite) asksWhere(where string, args ...any) ([]Ask, error) {
+	rows, err := s.db.Query(`SELECT `+askCols+` FROM hm_asks WHERE `+where+` ORDER BY id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -1395,6 +1427,12 @@ func (s *SQLite) Asks(status string) ([]Ask, error) {
 		out = append(out, *a)
 	}
 	return out, rows.Err()
+}
+
+// MarkActionRan records that the command an open question proposed ran and that answer is its answer.
+func (s *SQLite) MarkActionRan(id int64, answer string) error {
+	_, err := s.db.Exec(`UPDATE hm_asks SET action_ran=? WHERE id=? AND status='open'`, strings.TrimSpace(answer), id)
+	return err
 }
 
 // CloseAsk answers (status answered) or withdraws (status withdrawn) an open question.

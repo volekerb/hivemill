@@ -68,7 +68,7 @@ func (c *carryFixture) overruled(t *testing.T, id int64) {
 	}
 	// a record that went back to merging (an older write, a lost update) does not merge on the old pass verdict
 	lost := *c.run
-	lost.State, lost.MergeHold, lost.HeldApproval, lost.LastApproval, lost.TierApproved = Merging, "", nil, nil, ""
+	lost.State, lost.MergeHold, lost.HeldApproval, lost.TierApproval, lost.JudgeApproval, lost.TierApproved = Merging, "", nil, nil, nil, ""
 	c.r.Merge(&lost)
 	if lost.State == Merged || len(c.merges) != 0 {
 		t.Fatalf("the withdrawn approval merged the head: %s %q", lost.State, lost.MergeHold)
@@ -196,7 +196,7 @@ func TestLaterAnswerOverrulesApproval(t *testing.T) {
 		t.Parallel()
 		c := judgeHold(t, "owner")
 		c.merging(t)
-		c.run.HeldApproval, c.run.LastApproval, c.run.TierApproved = nil, nil, ""
+		c.run.HeldApproval, c.run.TierApproval, c.run.JudgeApproval, c.run.TierApproved = nil, nil, nil, ""
 		id := c.other(t, c.run.Task, "owner", no, 10)
 		c.pass(t)
 		c.overruled(t, id)
@@ -276,6 +276,19 @@ func TestLaterAnswerOverrulesApproval(t *testing.T) {
 			}
 			c.pass(t)
 			c.overruled(t, id)
+			if name == "judge hold" { // its answer covered the judge HOLD and the hard limit: each is asked again
+				if err := c.s.CloseAsk(openAsk(t, c.s).ID, "answered", "approved", "owner"); err != nil {
+					t.Fatal(err)
+				}
+				for range 4 {
+					if open, _ := c.s.Asks("open"); len(open) == 0 {
+						c.pass(t)
+					}
+				}
+				if c.run.State != Held || !limitHeld(c.run) || len(c.merges) != 0 {
+					t.Fatalf("state %s, hold %q, merges %d, want the hard limit asked again", c.run.State, c.run.MergeHold, len(c.merges))
+				}
+			}
 			c.approveAgain(t, "owner")
 		})
 	}
@@ -347,7 +360,7 @@ func TestLaterAnswerOverrulesApproval(t *testing.T) {
 		t.Parallel()
 		c := tierHold(t)
 		c.run.State, c.run.TierApproved = Merging, c.run.Head
-		c.run.LastApproval = &HeldApproval{Head: c.run.Head, Hold: "something passing", At: time.Now().UTC().Add(-20 * time.Minute).Format(time.RFC3339)}
+		c.run.TierApproval = &HeldApproval{Head: c.run.Head, Hold: "something passing", At: time.Now().UTC().Add(-20 * time.Minute).Format(time.RFC3339), By: "owner"}
 		id := c.other(t, c.run.Task, "owner", no, 10)
 		if !c.r.stopOverruled(c.run, c.run.Head, nil) || c.run.State != Held || !strings.Contains(c.run.MergeHold, fmt.Sprintf("question #%d ", id)) {
 			t.Fatalf("state %s, hold %q", c.run.State, c.run.MergeHold)
@@ -478,10 +491,33 @@ func TestApprovalStaysInForce(t *testing.T) {
 		c.merging(t)
 		args := []string{"merge", c.run.Task}
 		id := c.other(t, c.run.Task, "owner", OwnerViaBoss("yes", "yes"+ranAction(args)), 10)
-		if _, err := c.s.db.Exec(`UPDATE hm_asks SET action=? WHERE id=?`, EncodeAction(args), id); err != nil {
+		if _, err := c.s.db.Exec(`UPDATE hm_asks SET action=?, action_ran=answer WHERE id=?`, EncodeAction(args), id); err != nil {
 			t.Fatal(err)
 		}
 		c.stays(t)
+	})
+	t.Run("the command names the task in lower case", func(t *testing.T) {
+		t.Parallel()
+		c := judgeHold(t, "owner")
+		c.merging(t)
+		args := []string{"merge", strings.ToLower(c.run.Task)}
+		id := c.other(t, c.run.Task, "owner", OwnerViaBoss("yes", "yes"+ranAction(args)), 10)
+		if _, err := c.s.db.Exec(`UPDATE hm_asks SET action=?, action_ran=answer WHERE id=?`, EncodeAction(args), id); err != nil {
+			t.Fatal(err)
+		}
+		c.stays(t)
+	})
+	t.Run("an answer that only says the command ran does overrule", func(t *testing.T) {
+		t.Parallel()
+		c := judgeHold(t, "owner")
+		c.merging(t)
+		args := []string{"merge", c.run.Task}
+		id := c.other(t, c.run.Task, "owner", "no"+ranAction(args), 10)
+		if _, err := c.s.db.Exec(`UPDATE hm_asks SET action=? WHERE id=?`, EncodeAction(args), id); err != nil {
+			t.Fatal(err)
+		}
+		c.pass(t)
+		c.overruled(t, id)
 	})
 	t.Run("a no to a proposed merge command does overrule", func(t *testing.T) {
 		t.Parallel()
@@ -517,4 +553,228 @@ func (c *carryFixture) stays(t *testing.T) {
 	if open, _ := c.s.Asks("open"); len(open) != 0 || len(c.events(t, "ask.superseded")) != 0 {
 		t.Fatalf("asked again: %+v", open)
 	}
+}
+
+// prHead makes the PR of the fake GitHub stand at head.
+func (c *carryFixture) prHead(t *testing.T, head string) {
+	t.Helper()
+	gh := c.r.Tools.GH
+	c.r.Tools.GH = func(dir string, args ...string) (int, string, string) {
+		rc, out, errs := gh(dir, args...)
+		return rc, strings.ReplaceAll(out, c.approved, head), errs
+	}
+}
+
+// heldAgain wants the run held with why in its hold text, one open question and no merge.
+func (c *carryFixture) heldAgain(t *testing.T, why string) {
+	t.Helper()
+	for i := range 3 {
+		if c.run.State != Held || !strings.Contains(c.run.MergeHold, why) || len(c.merges) != 0 {
+			t.Fatalf("pass %d: state %s, hold %q, merges %d, want held: %s", i, c.run.State, c.run.MergeHold, len(c.merges), why)
+		}
+		openAsk(t, c.s)
+		c.pass(t)
+	}
+}
+
+// TestApprovalRecords checks approvals by what their question and their record say now.
+func TestApprovalRecords(t *testing.T) {
+	t.Parallel()
+	const no = "No, wait: the approval is withdrawn."
+	ago := func(mins int) string {
+		return time.Now().UTC().Add(-time.Duration(mins) * time.Minute).Format(time.RFC3339)
+	}
+	for name, newHold := range map[string]func(*testing.T) *carryFixture{"hard limit": limitHold, "tier hold": tierHold,
+		"judge hold": func(t *testing.T) *carryFixture { return judgeHold(t, "owner") }} {
+		for state, set := range map[string]string{
+			"open again":         `UPDATE hm_asks SET status='open', answer='', answered_by='', answered='' WHERE id=?`,
+			"answered no":        `UPDATE hm_asks SET answer='No, fix the test first.' WHERE id=?`,
+			"answered by nobody": `UPDATE hm_asks SET answered_by='claude-coder-t-0001' WHERE id=?`,
+		} {
+			t.Run("the approving question is "+state+", "+name, func(t *testing.T) {
+				t.Parallel()
+				c := newHold(t)
+				c.merging(t)
+				if _, err := c.s.db.Exec(set, c.ask); err != nil {
+					t.Fatal(err)
+				}
+				c.pass(t)
+				c.heldAgain(t, fmt.Sprintf("question #%d no longer approves the hold", c.ask))
+				if name == "judge hold" {
+					c.wantVerdict(t, "fail") // the pass rested on the withdrawn approval
+				}
+				c.approveAgain(t, "owner")
+			})
+		}
+	}
+
+	t.Run("a refusal between the tier and the judge approval", func(t *testing.T) {
+		t.Parallel()
+		c := tierHold(t)
+		c.merging(t)
+		id, _, err := c.s.AddAsk(Ask{Task: c.run.Task, Project: "www", Ref: "zz-judge", Question: "judge", AskedBy: "zz"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := c.s.CloseAsk(id, "answered", "approved", "owner"); err != nil {
+			t.Fatal(err)
+		}
+		c.stamp(t, id, 5)
+		c.run.JudgeApproval = &HeldApproval{Head: c.run.Head, Hold: "judge HOLD: x", Ask: id, Ref: "zz-judge"}
+		refusal := c.other(t, c.run.Task, "owner", no, 10)
+		c.pass(t)
+		c.overruled(t, refusal)
+		if !tierHoldReason(c.run.MergeHold) {
+			t.Fatalf("hold %q, want the tier hold", c.run.MergeHold)
+		}
+	})
+
+	t.Run("each kind keeps its own record", func(t *testing.T) {
+		t.Parallel()
+		j, tier := judgeHold(t, "owner"), tierHold(t)
+		tier.run.JudgeApproval = &HeldApproval{Ask: 77}
+		j.run.TierApproval = &HeldApproval{Ask: 78}
+		j.merging(t)
+		tier.merging(t)
+		if a, b := j.run.JudgeApproval, j.run.TierApproval; a == nil || a.Ask != j.ask || b == nil || b.Ask != 78 {
+			t.Errorf("after a judge approval: judge %+v, tier %+v", a, b)
+		}
+		if a, b := tier.run.JudgeApproval, tier.run.TierApproval; a == nil || a.Ask != 77 || b == nil || b.Ask != tier.ask {
+			t.Errorf("after a tier approval: judge %+v, tier %+v", a, b)
+		}
+	})
+
+	t.Run("a tier approval without a record", func(t *testing.T) {
+		t.Parallel()
+		f := newT3(t, t3Clean)
+		if err := f.s.SetCfg("t3_auto_merge", "off"); err != nil {
+			t.Fatal(err)
+		}
+		f.run.Dispatched = ago(60)
+		f.run.JudgeHead, f.run.TierApproved = f.run.Head, f.run.Head // as an older binary stored it
+		c := &carryFixture{t3Fixture: f, approved: f.run.Head}
+		c.pass(t)
+		c.heldAgain(t, noRecord)
+		c.approveAgain(t, "owner")
+	})
+
+	for by, stays := range map[string]bool{BossName: false, "owner": true} {
+		t.Run("a later merge command by "+by+" and a judge approval", func(t *testing.T) {
+			t.Parallel()
+			c := judgeHold(t, "owner")
+			c.merging(t)
+			c.run.TierApproved = c.run.Head
+			c.run.TierApproval = &HeldApproval{Head: c.run.Head, Hold: "something passing", At: ago(5), By: by}
+			id := c.other(t, c.run.Task, "owner", no, 10)
+			if stays {
+				c.stays(t)
+				return
+			}
+			c.pass(t)
+			c.wantVerdict(t, "fail")
+			c.overruled(t, id)
+		})
+	}
+
+	t.Run("a tier approval carried to a head without a verdict", func(t *testing.T) {
+		t.Parallel()
+		c := tierHold(t)
+		c.merging(t)
+		c.other(t, c.run.Task, "owner", no, 10)
+		head := c.mainMerged(t)
+		c.prHead(t, head)
+		if _, err := c.s.db.Exec(`DELETE FROM verdicts WHERE head_sha=?`, head); err != nil {
+			t.Fatal(err)
+		}
+		c.run.Head, c.run.TierApproved = head, head // as an older binary carried it
+		c.r.stopOverruled(c.run, head, nil)
+		if c.run.State != Merging || c.run.TierApproved != "" || c.run.TierApproval != nil || !strings.HasPrefix(c.run.MergeHold, "rejudge: ") {
+			t.Fatalf("state %s, hold %q, tier approved at %q: want the head judged again", c.run.State, c.run.MergeHold, c.run.TierApproved)
+		}
+		if open, _ := c.s.Asks("open"); len(open) != 0 || len(c.merges) != 0 {
+			t.Fatalf("asks %+v, merges %d before the head is judged", open, len(c.merges))
+		}
+		if _, d, err := c.r.MergeDecision(c.run); err != nil || d.Action != "rejudge" {
+			t.Fatalf("decision %+v %v, want rejudge", d, err)
+		}
+	})
+
+	t.Run("a tier approval and a newer head without a verdict", func(t *testing.T) {
+		t.Parallel()
+		c := tierHold(t)
+		c.merging(t)
+		id := c.other(t, c.run.Task, "owner", no, 10)
+		head := c.mainMerged(t)
+		c.prHead(t, head)
+		if _, err := c.s.db.Exec(`DELETE FROM verdicts WHERE head_sha=?`, head); err != nil {
+			t.Fatal(err)
+		}
+		c.run.Head = head
+		c.r.Merge(c.run)
+		if c.run.State == Held || c.run.State == Merged || len(c.merges) != 0 || c.run.TierApproved == head {
+			t.Fatalf("state %s, hold %q, merges %d, tier approved at %q: want the head judged first", c.run.State, c.run.MergeHold, len(c.merges), c.run.TierApproved)
+		}
+		if err := c.s.Verdict(c.run.Task, c.run.PRURL, head, "pass", "MERGE", "judge"); err != nil {
+			t.Fatal(err)
+		}
+		c.run.State, c.run.JudgeHead = Merging, head
+		c.pass(t)
+		c.overruled(t, id)
+		c.approveAgain(t, "owner")
+	})
+
+	t.Run("no merge when the check cannot run", func(t *testing.T) {
+		t.Parallel()
+		c := judgeHold(t, "owner")
+		c.merging(t)
+		if _, err := c.s.db.Exec(`ALTER TABLE verdicts RENAME TO zz_verdicts`); err != nil {
+			t.Fatal(err)
+		}
+		c.r.mergeNow(c.run, c.run.Head, true)
+		if c.run.State != Merging || len(c.merges) != 0 || !strings.HasPrefix(c.run.MergeHold, overruleWait) {
+			t.Fatalf("state %s, hold %q, merges %d, want a wait", c.run.State, c.run.MergeHold, len(c.merges))
+		}
+		if _, err := c.s.db.Exec(`ALTER TABLE zz_verdicts RENAME TO verdicts`); err != nil {
+			t.Fatal(err)
+		}
+		c.stays(t)
+	})
+
+	t.Run("only the answered questions of the task are read", func(t *testing.T) {
+		t.Parallel()
+		c := judgeHold(t, "owner")
+		c.other(t, "T-0002", "owner", no, 10)
+		if _, _, err := c.s.AddAsk(Ask{Task: c.run.Task, Project: "www", Question: "still open", AskedBy: "zz"}); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := c.s.AnsweredAsks(c.run.Task); err != nil || len(got) != 1 || got[0].ID != c.ask {
+			t.Fatalf("got %+v %v, want question #%d alone", got, err, c.ask)
+		}
+	})
+
+	t.Run("the marker of a command that ran", func(t *testing.T) {
+		t.Parallel()
+		c := judgeHold(t, "owner")
+		args := []string{"merge", strings.ToLower(c.run.Task)}
+		id, _, err := c.s.AddAsk(Ask{Task: c.run.Task, Project: "www", Question: "merge?", AskedBy: "zz", Action: EncodeAction(args)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer := "yes" + ranAction(args)
+		if err := c.s.MarkActionRan(id, answer); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.s.CloseAsk(id, "answered", answer, "owner"); err != nil {
+			t.Fatal(err)
+		}
+		if a, err := c.s.Ask(id); err != nil || !ranMerge(*a) {
+			t.Fatalf("%+v %v is not taken as a command that ran", a, err)
+		}
+		if err := c.s.MarkActionRan(c.ask, "approved"); err != nil {
+			t.Fatal(err)
+		}
+		if a, _ := c.s.Ask(c.ask); a.ActionRan != "" {
+			t.Fatal("an answered question got the marker")
+		}
+	})
 }

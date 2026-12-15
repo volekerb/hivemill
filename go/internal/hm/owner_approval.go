@@ -322,8 +322,11 @@ func (r *Runner) AnswerAction(id int64, text string, exec func(args []string) er
 	}
 	defer one.Close()
 	said := r.OwnerApproved.Said
-	answer := strings.TrimSpace(text) + ranAction(args)
-	if err := r.closeAsk(id, true, OwnerViaBoss(r.OwnerWords, answer), "owner", BossName); err != nil {
+	answer := OwnerViaBoss(r.OwnerWords, strings.TrimSpace(text)+ranAction(args))
+	if err := s.MarkActionRan(id, answer); err != nil { // without the marker the answer may hold the run again (ranMerge): that is the safe side
+		r.printf("question #%d: cannot record that its command ran: %v\n", id, err)
+	}
+	if err := r.closeAsk(id, true, answer, "owner", BossName); err != nil {
 		return true, err
 	}
 	if err := r.useOwnerMessage(fmt.Sprintf("%s #%d", said, id)); err != nil {

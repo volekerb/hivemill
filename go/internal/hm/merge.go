@@ -367,7 +367,8 @@ func (r *Runner) Merge(run *Run) {
 	}
 	// an approved tier hold (the owner's answer or merge command) follows a head that only merged the base in (T-2283):
 	// a refresh makes a new head every time main moves, and the same change is not asked about twice
-	if run.TierApproved != "" && pr.State == "OPEN" && !in.TierApproved {
+	// a head without a verdict is judged first: an approval there could be overruled, but not given again
+	if run.TierApproved != "" && pr.State == "OPEN" && !in.TierApproved && in.LaneVerdict != "" {
 		ok, err := r.mainMergeOnly(run, run.TierApproved, in.Head)
 		const compareWait = "cannot compare the head with the approved one: "
 		if err != nil && !strings.HasPrefix(prev, compareWait) { // a passing git failure: compare once more
@@ -817,8 +818,11 @@ const overruleWait = "hold: cannot check for an answer that overrules the approv
 // overruledBy is the verdict summary that takes back the pass an overruled approval recorded.
 const overruledBy = "the approval of the hold was overruled: "
 
+// noRecord says why an approval that an older binary stored without its question or time does not count.
+const noRecord = "the approval of the merge has no record"
+
 var (
-	overruleNoteRe  = regexp.MustCompile(`; held again: question #\d+ (?:\(answered by \S+\) overrules the approval(?: in question #\d+)?|approved the hold but no longer exists)$`)
+	overruleNoteRe  = regexp.MustCompile(`; held again: (?:question #\d+ (?:\(answered by \S+\) overrules the approval(?: in question #\d+)?|approved the hold but no longer exists|no longer approves the hold)|` + noRecord + `)$`)
 	holdApprovedRe  = regexp.MustCompile(`^the hold was approved \(question #(\d+), by (\S+)\)`)
 	verdictCarryRe  = regexp.MustCompile(`^carried from (\S{1,12}): `)
 	heldQuestionFor = regexp.MustCompile(`^\S+ is held for (?:you|the boss|the planner): `)
@@ -834,13 +838,33 @@ type givenApproval struct {
 	Ref  string
 	Hold string
 	At   time.Time // zero when it cannot be read: every answer then counts as later
-	Gone bool      // its question no longer exists: the approval does not stand
+	By   string    // who gave the merge command, "" for an answer to the question alone
+	Bad  string    // why the approval does not stand by itself: its question is gone, open again or not approving now
+	Open bool      // its question is open again: only an answer to it settles that
 }
 
-// overrule is an approval that a later answer on the same task took back, or one whose question is gone.
+// kind is the kind of hold the approval covers; a merge command without a question has its own.
+func (p givenApproval) kind() string {
+	if p.Ask == 0 && p.Bad == "" {
+		return "command"
+	}
+	return holdKind(p.Hold)
+}
+
+// renews reports whether p is of no account once q is given: q approves the same kind of hold, or it is a merge command
+// of the owner, who settles every hold, or one of the boss, which settles only the tier.
+func (q givenApproval) renews(p givenApproval) bool {
+	if q.Bad != "" {
+		return false
+	}
+	kind := p.kind()
+	return q.kind() == kind || q.By == "owner" || (q.By != "" && (kind == "tier" || kind == "command"))
+}
+
+// overrule is an approval that a later answer on the same task took back, or one that does not stand any more (Bad).
 type overrule struct {
 	approval givenApproval
-	by       Ask             // no ID when the approval's own question is gone
+	by       Ask             // no ID when the approval is Bad
 	all      []givenApproval // every approval the merge rested on: all of them are retired
 	marked   bool            // the overruled pass is already taken back in the verdicts
 }
@@ -848,7 +872,7 @@ type overrule struct {
 // note names the overruling question in the hold text.
 func (o *overrule) note() string {
 	if o.by.ID == 0 {
-		return fmt.Sprintf("; held again: question #%d approved the hold but no longer exists", o.approval.Ask)
+		return "; held again: " + o.approval.Bad
 	}
 	s := fmt.Sprintf("; held again: question #%d (answered by %s) overrules the approval", o.by.ID, o.by.AnsweredBy)
 	if o.approval.Ask != 0 {
@@ -872,24 +896,28 @@ func holdKind(hold string) string {
 }
 
 // findOverrule looks for an answer that takes back one of the approvals: to another question of the task, answered at
-// the time of the newest approval of that kind of hold or later, by someone who may approve the hold, and not approving
-// it. A merge command without a question approves every hold. Times are compared, not question numbers, and an answer
-// time that cannot be read counts as later. A judge HOLD comes first: its pass must be taken back, and the other holds
-// are found again once it is approved.
+// the time of the newest approval that renews it or later, by someone who may approve the hold, and not approving it.
+// Times are compared, not question numbers, and an answer time that cannot be read counts as later. A judge HOLD comes
+// first: its pass must be taken back, and the other holds are found again once it is approved.
 func findOverrule(task string, answered []Ask, approvals []givenApproval) *overrule {
 	own := map[int64]bool{}
 	for _, p := range approvals {
-		own[p.Ask] = true
+		if p.Bad == "" {
+			own[p.Ask] = true
+		}
 	}
 	var found *overrule
 	for _, p := range approvals {
-		hold, kind := &Run{MergeHold: p.Hold}, holdKind(p.Hold)
-		if found != nil && kind != judgeKind && (holdKind(found.approval.Hold) == judgeKind || !p.At.After(found.approval.At)) {
+		if p.Bad != "" {
+			continue // overruledApproval reports it
+		}
+		hold := &Run{MergeHold: p.Hold}
+		if found != nil && p.kind() != judgeKind && (found.approval.kind() == judgeKind || !p.At.After(found.approval.At)) {
 			continue
 		}
 		var newest time.Time
 		for _, q := range approvals {
-			if (q.Ask == 0 || holdKind(q.Hold) == kind) && q.At.After(newest) {
+			if q.renews(p) && q.At.After(newest) {
 				newest = q.At
 			}
 		}
@@ -906,11 +934,12 @@ func findOverrule(task string, answered []Ask, approvals []givenApproval) *overr
 	return found
 }
 
-// ranMerge reports whether an answer is the owner's yes to a proposed merge command that ran (AnswerAction): it is
-// recorded after the approval that the command gave, and it does not take that approval back.
+// ranMerge reports whether an answer is the owner's yes to a proposed merge command that ran: it is recorded after the
+// approval that the command gave, and it does not take that approval back. Only the marker AnswerAction stores proves
+// that; the answer's own text is the user's.
 func ranMerge(a Ask) bool {
 	args := ActionArgs(a)
-	return len(args) > 1 && args[0] == "merge" && args[1] == a.Task && a.AnsweredBy == "owner" && strings.HasSuffix(a.Answer, ranAction(args))
+	return len(args) > 1 && args[0] == "merge" && strings.EqualFold(args[1], a.Task) && a.AnsweredBy == "owner" && a.ActionRan != "" && a.ActionRan == a.Answer
 }
 
 // askApproval reads the approval an answered held question gave. hold is the hold it approved when the caller knows it
@@ -924,41 +953,41 @@ func askApproval(a Ask, hold, prURL string) givenApproval {
 	return givenApproval{Ask: a.ID, Ref: a.Ref, Hold: hold, At: at}
 }
 
-// approvalsBehind collects the approvals a merge of head rests on. The verdicts are read first, so an approval is found
-// whatever the run record still says (a restart, an older binary): an approval records its question in its pass verdict,
-// and a carried verdict names the head it came from. Then the run's own record: the T3 hard-limit approval at head, or
-// at any head when there are limits to approve, and the approval of the tier hold. marked says that an overrule already
-// took their pass back.
+// approvalsBehind collects the approvals a merge of head rests on, from the run's own record (the T3 hard-limit approval
+// at head, or at any head when there are limits to approve, and the approval of the tier hold) and from the verdicts, so
+// an approval is found whatever the run record still says (a restart, an older binary): an approval records its question
+// in its pass verdict, and a carried verdict names the head it came from. One that does not stand any more is Bad.
+// marked says that an overrule already took their pass back.
 func (r *Runner) approvalsBehind(s *SQLite, run *Run, head string, limits bool) (out []givenApproval, marked bool, err error) {
-	seen := map[int64]bool{}
-	add := func(id int64, hold string) error {
-		if seen[id] {
-			return nil
-		}
-		for _, ha := range []*HeldApproval{run.HeldApproval, run.LastApproval} { // the question may show the hold cut short
-			if hold == "" && ha != nil && ha.Ask == id {
-				hold = ha.Hold
+	add := func(id int64, hold, by string) error { // hold is "" when only the question's text names it
+		a, err := s.Ask(id)
+		p := givenApproval{Ask: id, Hold: or(hold, "the approved hold can no longer be read"), By: by}
+		switch {
+		case err != nil && strings.HasPrefix(err.Error(), "no question"): // waiting does not bring it back
+			p.Bad = fmt.Sprintf("question #%d approved the hold but no longer exists", id)
+		case err != nil:
+			return err
+		default:
+			p = askApproval(*a, hold, run.PRURL)
+			p.By, p.Open = by, a.Status == "open"
+			as := &Run{MergeHold: p.Hold}
+			if a.Status != "answered" || !approves(a.Answer) || (limitHeld(as) && viaBossUnapproved(*a)) ||
+				((hold != "" || !limitHeld(as)) && !mayApproveHold(a.AnsweredBy, as)) { // a hold cut short may miss an owner-only limit
+				p.Bad = fmt.Sprintf("question #%d no longer approves the hold", id)
 			}
 		}
-		a, err := s.Ask(id)
-		if err != nil && strings.HasPrefix(err.Error(), "no question") { // waiting does not bring it back
-			seen[id] = true
-			out = append(out, givenApproval{Ask: id, Hold: or(hold, "the approved hold can no longer be read"), Gone: true})
-			return nil
+		// one question can approve two kinds: it is asked again for the limits after the judge HOLD
+		if !slices.ContainsFunc(out, func(q givenApproval) bool { return q.Ask == id && q.kind() == p.kind() }) {
+			out = append(out, p)
 		}
-		if err != nil {
-			return err
-		}
-		seen[id] = true
-		out = append(out, askApproval(*a, hold, run.PRURL))
 		return nil
 	}
 	given := func(ha *HeldApproval) error { // a record without a question has only its own time
 		if ha.Ask != 0 {
-			return add(ha.Ask, ha.Hold)
+			return add(ha.Ask, ha.Hold, ha.By)
 		}
 		at, _ := time.Parse(time.RFC3339, ha.At)
-		out = append(out, givenApproval{Hold: ha.Hold, At: at})
+		out = append(out, givenApproval{Hold: ha.Hold, At: at, By: ha.By})
 		return nil
 	}
 	if ha := run.HeldApproval; ha != nil && (limits || ha.Head == head) {
@@ -966,7 +995,7 @@ func (r *Runner) approvalsBehind(s *SQLite, run *Run, head string, limits bool) 
 			return nil, false, err
 		}
 	}
-	if ta := run.LastApproval; ta != nil && run.TierApproved == head {
+	if ta := run.TierApproval; ta != nil && run.TierApproved == head {
 		if err := given(ta); err != nil {
 			return nil, false, err
 		}
@@ -979,40 +1008,81 @@ func (r *Runner) approvalsBehind(s *SQLite, run *Run, head string, limits bool) 
 	for _, p := range out {
 		own[p.Ask] = true
 	}
-	at, approved, judged := head, false, "" // judged is the newest verdict below the approvals
-	for _, v := range verdicts {            // newest first
+	var ids []int64
+	at, judged := head, ""       // judged is the newest verdict below the approvals
+	for _, v := range verdicts { // newest first
 		if v.Head != at && (at == head || !strings.HasPrefix(v.Head, at)) {
 			continue
 		}
 		if m := holdApprovedRe.FindStringSubmatch(v.Summary); m != nil && m[2] == v.Author {
 			id, err := strconv.ParseInt(m[1], 10, 64)
-			if err == nil {
-				err = add(id, "")
-			}
 			if err != nil {
 				return nil, false, err
 			}
-			approved = true
+			ids = append(ids, id)
 			continue
 		}
 		if m := verdictCarryRe.FindStringSubmatch(v.Summary); m != nil && v.Author == "hivemill" {
 			at = m[1]
 			continue
 		}
-		if v.Author == "hivemill" && strings.HasPrefix(v.Summary, overruledBy) && !approved {
+		if v.Author == "hivemill" && strings.HasPrefix(v.Summary, overruledBy) && len(ids) == 0 {
 			marked = true // the approval below it is the overruled one
 			continue
 		}
 		judged = v.Verdict
 		break
 	}
-	// a newer approval replaces one whose question is gone, but only a judge HOLD's approval replaces a judge HOLD's
-	renewed := func(p givenApproval) bool {
-		return slices.ContainsFunc(out, func(q givenApproval) bool {
-			return !q.Gone && (judged != "fail" || holdKind(q.Hold) == judgeKind) && !own[p.Ask]
-		})
+	for i, id := range ids {
+		hold := ""
+		if judged == "fail" && i == len(ids)-1 {
+			// the approval that turned the fail into a pass is a judge HOLD's, whatever its question was asked again for
+			if ja := run.JudgeApproval; ja != nil && ja.Ask == id {
+				hold = ja.Hold
+			} else if a, err := s.Ask(id); err != nil || holdKind(askApproval(*a, "", run.PRURL).Hold) != judgeKind {
+				hold = fmt.Sprintf("judge HOLD (approved in question #%d)", id)
+			}
+		} else {
+			for _, ha := range []*HeldApproval{run.HeldApproval, run.TierApproval} { // the question may show the hold cut short
+				if ha != nil && ha.Ask == id {
+					hold = ha.Hold
+				}
+			}
+		}
+		if err := add(id, hold, ""); err != nil {
+			return nil, false, err
+		}
 	}
-	return slices.DeleteFunc(slices.Clone(out), func(p givenApproval) bool { return p.Gone && renewed(p) }), marked, nil
+	if run.TierApproved == head && run.TierApproval == nil && !slices.ContainsFunc(out, func(p givenApproval) bool { return p.kind() == "tier" }) {
+		out = append(out, givenApproval{Hold: "tier T3 is above " + MaxMechTier + "; the owner merges", Bad: noRecord})
+	}
+	// a newer approval replaces one that does not stand. The time a question was deleted is not known: then only a judge
+	// HOLD's approval replaces a judge HOLD's. An open question has no answer time: only a newer record replaces it.
+	renewed := func(i int, p givenApproval) bool {
+		for j, q := range out {
+			ok := false
+			switch {
+			case q.Bad != "" || p.Ask == 0:
+			case p.Open: // the records before it are newer
+				ok = j < i && q.kind() == p.kind()
+			case p.Ref == "" && p.At.IsZero(): // gone
+				ok = (judged != "fail" || q.kind() == judgeKind) && !own[p.Ask]
+			default:
+				ok = q.renews(p) && q.At.After(p.At)
+			}
+			if ok {
+				return true
+			}
+		}
+		return false
+	}
+	var stand []givenApproval
+	for i, p := range out {
+		if p.Bad == "" || !renewed(i, p) {
+			stand = append(stand, p)
+		}
+	}
+	return stand, marked, nil
 }
 
 // overruledApproval reports the overrule that stops a merge of head, nil when every approval behind it is in force.
@@ -1025,13 +1095,15 @@ func (r *Runner) overruledApproval(run *Run, head string, limits bool) (*overrul
 	if err != nil || len(approvals) == 0 {
 		return nil, err
 	}
-	answered, err := s.Asks("answered")
+	answered, err := s.AnsweredAsks(run.Task)
 	if err != nil {
 		return nil, err
 	}
 	o := findOverrule(run.Task, answered, approvals)
-	if i := slices.IndexFunc(approvals, func(p givenApproval) bool { return p.Gone }); o == nil && i >= 0 {
-		o = &overrule{approval: approvals[i], all: approvals}
+	for _, p := range approvals { // a judge HOLD first, as in findOverrule
+		if p.Bad != "" && (o == nil || (p.kind() == judgeKind && o.approval.kind() != judgeKind)) {
+			o = &overrule{approval: p, all: approvals}
+		}
 	}
 	if o != nil {
 		o.marked = marked
@@ -1087,23 +1159,33 @@ func (r *Runner) holdOverruled(run *Run, head string, o *overrule) {
 		wait(err)
 		return
 	}
-	if judged {
-		run.Head, run.JudgeHead = head, head // a new approval is taken at the judged head
-	}
-	run.TierApproved, run.LastApproval = "", nil
+	run.TierApproved, run.TierApproval, run.JudgeApproval = "", nil, nil
 	run.Car, run.Rode, run.Unattended = nil, false, false
-	r.hold(run, hold)
+	// no approval can be taken at a head without a verdict: it goes to the judge first (Decide), which asks again if needed
+	rejudge := !judged && run.State != Held
+	if rejudge {
+		run.HeldApproval = nil
+		run.MergeHold = "rejudge: " + hold
+	} else {
+		if judged {
+			run.Head, run.JudgeHead = head, head // a new approval is taken at the judged head
+		}
+		r.hold(run, hold)
+	}
 	for _, p := range o.all {
 		if p.Ask == 0 {
 			continue
 		}
-		if _, err := s.db.Exec(`UPDATE hm_asks SET ref='superseded:' || id || ':' || ref WHERE id=? AND ref=? AND ref NOT LIKE 'superseded:%' AND status='answered'`, p.Ask, p.Ref); err != nil {
+		if _, err := s.db.Exec(`UPDATE hm_asks SET ref='superseded:' || id || ':' || ref WHERE id=? AND ref=? AND ref NOT LIKE 'superseded:%' AND status<>'open'`, p.Ask, p.Ref); err != nil {
 			r.printf("%s: cannot retire question #%d: %v\n", run.Task, p.Ask, err)
 		}
 	}
 	why := strings.TrimPrefix(o.note(), "; held again: ")
 	r.printf("%s: held again: %s\n", run.Task, why)
 	_ = r.Log.Emit("ask.superseded", run, Event{Data: map[string]any{"id": o.approval.Ask, "head": head, "overruled_by": o.by.ID, "why": why}})
+	if rejudge {
+		return
+	}
 	r.fileHeldAsk(s, run, hold)
 	r.ownerAlert("hivemill-t3-held", fmt.Sprintf("%s is held again: %s. PR %s", run.Task, why, run.PRURL))
 }
@@ -1116,6 +1198,7 @@ type HeldApproval struct {
 	Ask        int64
 	Ref        string `json:",omitempty"` // the question's ref when it was answered: a later hold of the round changes heldRef
 	At         string `json:",omitempty"` // when a merge command approved without a question (Ask 0)
+	By         string `json:",omitempty"` // who gave the merge command, "" when only the question was answered
 }
 
 // ref is the ref the approving question was answered under.
@@ -1335,7 +1418,7 @@ func (r *Runner) approveHeld(run *Run, head string) {
 	if err != nil {
 		return
 	}
-	asks, err := s.Asks("answered")
+	asks, err := s.AnsweredAsks(run.Task)
 	if err != nil {
 		return
 	}
@@ -1406,14 +1489,13 @@ func (r *Runner) approveHeld(run *Run, head string) {
 			}
 			return
 		}
-		if tierHold {
-			run.TierApproved = head
-		}
-		if !limits {
-			run.LastApproval = &HeldApproval{Head: head, Hold: run.MergeHold, Ask: a.ID, Ref: a.Ref}
-		} else {
-			// Merge lets exactly these limits pass at this head, or at a later head the approval carries over to
-			run.HeldApproval = &HeldApproval{Head: head, Hold: run.MergeHold, Ask: a.ID, Ref: a.Ref}
+		switch given := (&HeldApproval{Head: head, Hold: run.MergeHold, Ask: a.ID, Ref: a.Ref}); {
+		case tierHold:
+			run.TierApproved, run.TierApproval = head, given
+		case limits: // Merge lets exactly these limits pass at this head, or at a later head the approval carries over to
+			run.HeldApproval = given
+		default:
+			run.JudgeApproval = given
 		}
 		run.State, run.Outcome, run.MergeHold, run.Head = Merging, "", "", head
 		_ = r.Store.TaskStatus(run.Task, "in_review", "")
@@ -2219,7 +2301,7 @@ func (r *Runner) reopenOwnerOnly(run *Run) {
 		if !((actsForOwner(a.AnsweredBy) && !mayApproveHold(a.AnsweredBy, run)) || viaBossUnapproved(a)) || a.Ref != heldRef(run) || err != nil || asked.Before(since) || !approves(a.Answer) {
 			continue
 		}
-		if _, e := s.db.Exec(`UPDATE hm_asks SET status='open', answer='', answered_by='', answered='' WHERE id=? AND status='answered' AND answered_by=?`, a.ID, a.AnsweredBy); e == nil {
+		if _, e := s.db.Exec(`UPDATE hm_asks SET status='open', answer='', answered_by='', answered='', action_ran='' WHERE id=? AND status='answered' AND answered_by=?`, a.ID, a.AnsweredBy); e == nil {
 			who := a.AnsweredBy
 			if who == "owner" {
 				who = "boss (the quoted owner words do not approve)"
