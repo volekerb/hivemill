@@ -238,6 +238,8 @@ func (r *Runner) reviewJob(run *Run, head, cmd string, limit time.Duration) (rc 
 	for _, j := range r.ciJobs() {
 		switch {
 		case j.Task != run.Task || !j.Review:
+		case j.unresolvedStart():
+			return 0, "", false, j.startPending()
 		case j.Head != head || j.Dropped || j.StartFailed:
 			r.dropCIJob(j) // another head's job has no use any more
 		default:
