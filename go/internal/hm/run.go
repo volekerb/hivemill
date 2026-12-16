@@ -1131,8 +1131,8 @@ func (r *Runner) Advance(task string, list []Terminal, listed bool) (string, err
 		}
 		_ = r.Store.PutRun(run)
 	}()
-	if Active(run.State) && (run.State == Merging || !r.totalBudgetOn()) {
-		r.syncActiveTranscripts(run) // combined accounting refreshes clone transcripts inside its own check
+	if run.State == Merging { // no budget stop here, still refresh for day and week caps
+		r.syncActiveTranscripts(run)
 	}
 	if Active(run.State) && run.State != Merging && r.overBudget(run) {
 		return run.State, nil

@@ -34,10 +34,11 @@ var stopModes = []struct{ name, constant string }{
 }
 
 const (
-	rulePush   = "push before stop"
-	ruleReap   = "process reap"
-	ruleBudget = "budget stop"
-	ruleTime   = "time stop"
+	rulePush     = "push before stop"
+	ruleReap     = "process reap"
+	ruleBudget   = "budget stop"
+	ruleCombined = "combined budget stop"
+	ruleTime     = "time stop"
 )
 
 // stopRules are the stop rules. guard is the check of Runner.Advance that stops a run for the rule; the push and the
@@ -46,10 +47,11 @@ var stopRules = []struct{ name, guard string }{
 	{rulePush, ""},
 	{ruleReap, ""},
 	{ruleBudget, "overBudget"},
+	{ruleCombined, ""}, // the combined and coding limits share overBudget
 	{ruleTime, "workingExpired"},
 }
 
-// stopTable has one row for each rule in each mode: trigger is what stops the run ("budget" or "time").
+// stopTable has one row for each rule in each mode: trigger is what stops the run ("budget", "combined" or "time").
 var stopTable = []struct{ rule, mode, trigger string }{
 	{rulePush, stopLocal, "budget"}, {rulePush, stopLocal, "time"},
 	{rulePush, stopShared, "budget"}, {rulePush, stopShared, "time"},
@@ -63,6 +65,10 @@ var stopTable = []struct{ rule, mode, trigger string }{
 	{ruleBudget, stopShared, "budget"},
 	{ruleBudget, stopClone, "budget"},
 	{ruleBudget, stopHandoff, "budget"},
+	{ruleCombined, stopLocal, "combined"},
+	{ruleCombined, stopShared, "combined"},
+	{ruleCombined, stopClone, "combined"},
+	{ruleCombined, stopHandoff, "combined"},
 	{ruleTime, stopLocal, "time"},
 	{ruleTime, stopShared, "time"},
 	{ruleTime, stopClone, "time"},
@@ -219,6 +225,16 @@ func (c *stopCase) stop(t *testing.T, trigger string) {
 		if err := c.s.SetCfg("task_budget_usd", "1"); err != nil {
 			t.Fatal(err)
 		}
+	case "combined":
+		if err := c.s.SetCfg(totalBudgetKey, "4"); err != nil {
+			t.Fatal(err)
+		}
+		for _, role := range []string{"task", "judge"} {
+			if err := c.s.AddSession(Session{SID: role, Task: c.run.Task, Role: role, Started: nowISO()}); err != nil {
+				t.Fatal(err)
+			}
+			budgetTranscript(t, c.r, role, role, 200000)
+		}
 	case "time":
 		c.run.RoundStart = time.Now().Add(-200 * time.Minute).Format(time.RFC3339)
 		putRuns(t, c.s, c.run)
@@ -232,7 +248,7 @@ func (c *stopCase) stop(t *testing.T, trigger string) {
 }
 
 func TestStopRulesEveryRunMode(t *testing.T) {
-	reason := map[string]string{"budget": "budget: ", "time": "timed out: "}
+	reason := map[string]string{"budget": "budget: ", "combined": totalStopPrefix + " $4 reached", "time": "timed out: "}
 	for _, row := range stopTable {
 		t.Run(row.rule+"/"+row.mode+"/"+row.trigger, func(t *testing.T) {
 			c := newStopCase(t, row.mode)
@@ -260,8 +276,11 @@ func TestStopRulesEveryRunMode(t *testing.T) {
 				if ev := reapEvents(t, c.r); len(ev) != 1 || !strings.Contains(ev[0], strconv.Itoa(left.cmd.Process.Pid)) {
 					t.Fatalf("run.reaped events: %v", ev)
 				}
-			case ruleBudget, ruleTime:
+			case ruleBudget, ruleCombined, ruleTime:
 				c.stop(t, row.trigger)
+				if row.rule == ruleCombined && c.atKill != c.head {
+					t.Fatalf("combined budget killed before push: origin %q, want %s", c.atKill, c.head)
+				}
 				got, err := c.s.Run(c.run.Task)
 				if err != nil || got.State != Failed || !strings.HasPrefix(got.FailReason, reason[row.trigger]) ||
 					strings.Contains(got.FailReason, "not pushed") || !c.killed {

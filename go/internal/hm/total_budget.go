@@ -53,6 +53,9 @@ func (r *Runner) totalBudgetCheck(task string, watching *Run) (reason string, wa
 		return totalStopPrefix + " is unreadable or invalid", false
 	}
 	if limit == 0 {
+		if watching != nil { // legacy caps still need the latest clone transcripts
+			r.syncActiveTranscripts(watching)
+		}
 		return "", false
 	}
 	total, err := r.totalTaskCost(task, watching)
