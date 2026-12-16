@@ -286,3 +286,85 @@ func TestCombinedBudgetRejectsUntrackedSession(t *testing.T) {
 		t.Fatalf("untracked paid work: %v %v", err, f.calls)
 	}
 }
+
+func TestCombinedBudgetEndRefresh(t *testing.T) {
+	r, s, x := combinedFixture(t)
+	key := "task_total_spend:" + x.Task
+	budgetTranscript(t, r, "judge", "judge", 90000)
+	if why := r.totalBudgetReason(x.Task); why != "" {
+		t.Fatal(why)
+	}
+	x.State = Held
+	putRuns(t, s, x)
+	r.Tools.HC = func(...string) (int, string, string) {
+		t.Fatal("terminal accounting started a session action")
+		return 0, "", ""
+	}
+	// The final response arrives after the Stop hook checked the cap.
+	budgetTranscript(t, r, "judge", "judge", 100000)
+	r.endSessions(x)
+	peak := s.Meta(key)
+	if peak != `{"coder":3,"judge":1}` || mustRun(t, s).State != Held {
+		t.Fatalf("terminal peak %s", peak)
+	}
+	// A smaller or missing final copy must never refund the task.
+	budgetTranscript(t, r, "judge", "judge", 1)
+	r.endSessions(x)
+	if s.Meta(key) != peak {
+		t.Fatal("refunded on a truncated copy")
+	}
+	if err := os.Remove(filepath.Join(r.Env.UserHome, ".claude", "projects", "fixture", "judge.jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	r.endSessions(x)
+	if s.Meta(key) != peak || r.totalBudgetReason(x.Task) == "" {
+		t.Fatal("lost missing-transcript protection")
+	}
+	if err := s.SetCfg(totalBudgetKey, "off"); err != nil {
+		t.Fatal(err)
+	}
+	budgetTranscript(t, r, "judge", "judge", 200000)
+	r.endSessions(x)
+	if s.Meta(key) != peak {
+		t.Fatal("disabled cap updated task spend")
+	}
+}
+
+func TestCombinedBudgetSessionStartBeforeLaunch(t *testing.T) {
+	r, s, x := combinedFixture(t)
+	// SessionStart recorded coder with its owner but no routing metadata.
+	launch := Session{SID: "coder", Task: x.Task, Role: "task", Agent: x.Agent, Model: "claude-sonnet-5-5", Effort: "medium", Started: "later"}
+	wrong := launch
+	wrong.Agent = "other-agent"
+	if err := r.recordBudgetSession(wrong); !errors.Is(err, ErrRefused) {
+		t.Fatalf("claimed another agent's session: %v", err)
+	}
+	if err := r.recordBudgetSession(launch); err != nil {
+		t.Fatal(err)
+	}
+	repeat := launch
+	repeat.Model, repeat.Effort = "other", "high"
+	if err := r.recordBudgetSession(repeat); err != nil {
+		t.Fatal(err)
+	}
+	sessions, err := s.Sessions(x.Task)
+	if err != nil || len(sessions) != 2 {
+		t.Fatalf("sessions: %v %v", sessions, err)
+	}
+	for _, q := range sessions {
+		if q.SID == launch.SID && (q.Model != launch.Model || q.Effort != launch.Effort || q.Started == "later") {
+			t.Fatalf("wrong metadata: %+v", q)
+		}
+	}
+	r.endSessions(x)
+	evs, err := r.Log.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range evs {
+		if e.Event == "session.ended" && e.Session == launch.SID && e.Model == launch.Model && e.Effort == launch.Effort {
+			return
+		}
+	}
+	t.Fatal("session.ended lost launch metadata")
+}

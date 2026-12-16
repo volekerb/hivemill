@@ -776,7 +776,15 @@ func (s *SQLite) queryRuns(query string) ([]Run, error) {
 }
 
 func (s *SQLite) AddSession(x Session) error {
-	_, err := s.db.Exec(`INSERT OR IGNORE INTO hm_sessions(sid,task,role,agent,model,effort,started) VALUES(?,?,?,?,?,?,?)`,
+	// SessionStart can win the race with launch registration. Only its
+	// original owner can fill missing routing fields. Keep its start time.
+	_, err := s.db.Exec(`INSERT INTO hm_sessions(sid,task,role,agent,model,effort,started) VALUES(?,?,?,?,?,?,?)
+        ON CONFLICT(sid) DO UPDATE SET
+          model=COALESCE(NULLIF(hm_sessions.model,''),excluded.model),
+          effort=COALESCE(NULLIF(hm_sessions.effort,''),excluded.effort)
+        WHERE hm_sessions.task=excluded.task AND hm_sessions.role=excluded.role AND hm_sessions.agent=excluded.agent
+          AND ((COALESCE(hm_sessions.model,'')='' AND excluded.model<>'')
+            OR (COALESCE(hm_sessions.effort,'')='' AND excluded.effort<>''))`,
 		x.SID, x.Task, x.Role, x.Agent, x.Model, x.Effort, x.Started)
 	return err
 }

@@ -58,7 +58,7 @@ func (r *Runner) totalBudgetCheck(task string, watching *Run) (reason string, wa
 		}
 		return "", false
 	}
-	total, err := r.totalTaskCost(task, watching)
+	total, err := r.totalTaskCost(task, watching, true)
 	if errors.Is(err, errFirstTranscript) {
 		return "", true
 	}
@@ -98,7 +98,7 @@ func firstTranscriptPending(err error, run *Run, sessions []Session, peak map[st
 // Read the transcripts for all registered IDs together to deduplicate requests.
 // Keep the highest observed cost of each ID across retries and restarts, so
 // rotating a transcript or receiving a smaller copy never refunds a task.
-func (r *Runner) totalTaskCost(task string, watching *Run) (float64, error) {
+func (r *Runner) totalTaskCost(task string, watching *Run, refreshRemote bool) (float64, error) {
 	if !sessionIDRe.MatchString(task) {
 		return 0, fmt.Errorf("invalid task ID")
 	}
@@ -113,12 +113,12 @@ func (r *Runner) totalTaskCost(task string, watching *Run) (float64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("cannot read session history")
 	}
-	run, err := r.Store.Run(task)
-	if err != nil {
-		return 0, fmt.Errorf("cannot read run history")
-	}
-	if run.cloned() {
-		if err := r.syncActiveTranscripts(run); err != nil {
+	if refreshRemote {
+		run, err := r.Store.Run(task)
+		if err != nil {
+			return 0, fmt.Errorf("cannot read run history")
+		}
+		if run.cloned() && r.syncActiveTranscripts(run) != nil {
 			return 0, fmt.Errorf("cannot refresh remote transcripts")
 		}
 	}
@@ -172,13 +172,13 @@ func (r *Runner) totalBudgetOn() bool {
 	return err != nil || v != "off"
 }
 
-// AddSession is idempotent (INSERT OR IGNORE). Confirm ownership as well as
+// AddSession is idempotent. Confirm ownership as well as
 // the insert result before allowing the first prompt of a capped session.
 func (r *Runner) recordBudgetSession(s Session) error {
 	if r.Store.AddSession(s) == nil {
 		if sessions, err := r.Store.Sessions(s.Task); err == nil {
 			for _, known := range sessions {
-				if known.SID == s.SID {
+				if known.SID == s.SID && known.Role == s.Role && known.Agent == s.Agent {
 					return nil
 				}
 			}
