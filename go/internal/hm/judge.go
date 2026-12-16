@@ -271,6 +271,9 @@ func or(a, b string) string {
 // StartJudge launches a fresh, read-only judge session on the run's PR. It refuses a head that lacks a passing
 // record of a required check of the project.
 func (r *Runner) StartJudge(run *Run) error {
+	if r.stopTotalBudget(run) {
+		return nil
+	}
 	if p := notRunGate(run.LastGate); p != "" { // a run that admits a required check was not run is held, never judged
 		if run.Eval {
 			return fmt.Errorf("not judged: %s", p)
@@ -350,6 +353,10 @@ func (r *Runner) StartJudge(run *Run) error {
 	_, err = r.StartSession(run, Launch{Role: "task-judge", Name: name, Cwd: run.Worktree, Model: model, Effort: effort,
 		PromptFile: filepath.Join(r.Env.Home, "roles", "hivemill", "task-judge.md"), Kickoff: kick,
 		Env: judgeEnv(run), Machine: at.machine}) // the judge stays here, except for a worktree that is only on a clone-mode machine
+	if stop, ok := err.(totalBudgetStop); ok {
+		r.fail(run, string(stop))
+		return nil
+	}
 	if err == nil {
 		r.recordPrompt(run, "judge", "judge", packet) // the judge reads it from the file the kickoff names
 		r.printf("JUDGE %s: %s (%s, effort %s%s)\n", run.Task, name, model, effort, riskNote(risky, why))
@@ -417,7 +424,13 @@ func (r *Runner) JudgeHook(in io.Reader, out io.Writer) error {
 		return err
 	}
 	defer func() { _ = r.Store.PutRun(run) }()
-	r.noteSession(run, h.SessionID, r.Env.Actor)
+	if err := r.noteSession(run, h.SessionID, r.Env.Actor); err != nil {
+		r.fail(run, err.Error())
+		return nil
+	}
+	if r.stopTotalBudget(run) {
+		return nil
+	}
 	said := LastAssistantText(h)
 	if said == "" && run.cloned() { // the transcript is on the judge's machine
 		if b, err := r.at(run).read(h.TranscriptPath); err == nil {

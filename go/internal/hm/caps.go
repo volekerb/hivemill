@@ -359,9 +359,11 @@ func (r *Runner) taskSpendOf(task string) taskSpend {
 	return sp
 }
 
-// taskBudgetReason says why the task is over its limit ("" = it is not): its coding sessions across attempts cost
-// more than taskLimit. The judge's sessions do not count here (judgeBudgetReason).
+// taskBudgetReason checks combined spend before the coding-only cap.
 func (r *Runner) taskBudgetReason(task string) string {
+	if why := r.totalBudgetReason(task); why != "" {
+		return why
+	}
 	limit, own, ok := r.taskLimit(task)
 	if !ok {
 		return ""
@@ -390,6 +392,9 @@ func codingBudgetReason(sp taskSpend, limit float64, own *TaskBudget) string {
 // "budget". A run past working is not pushed: its PR holds the head the gate and the judge read. Under the limit, the
 // session is warned once at each budget_warn_pct (budgetWarn).
 func (r *Runner) overBudget(run *Run) bool {
+	if why, waiting := r.totalBudgetCheck(run.Task, run); waiting || r.failTotalBudget(run, why) {
+		return true
+	}
 	limit, own, ok := r.taskLimit(run.Task)
 	if !ok {
 		return false

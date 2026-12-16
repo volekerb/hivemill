@@ -479,7 +479,7 @@ func approves(answer string) bool {
 var bossReservedCfg = map[string]bool{
 	"max_day_pct": true, "day_start_hour": true, "max_five_hour_pct": true, "max_seven_day_pct": true, "usage_max_age_s": true,
 	"usage_require_5h": true, "mem_floor_mb": true, "task_budget_usd": true, "project_daily_budget_usd": true, "weekly_budget_usd": true,
-	"budget_warn_pct": true, "retry_min_headroom_pct": true, "judge_budget_usd": true,
+	"budget_warn_pct": true, "retry_min_headroom_pct": true, "judge_budget_usd": true, totalBudgetKey: true,
 	"t3_auto_merge": true, "auto_revert": true, "alert_cmd": true, "model": true, "risk_model": true, "planner_model": true,
 	"risk_model_tier": true, "boss_model": true, "boss_effort": true, "boss_quote_ttl_s": true, "boss_budget_max_usd": true,
 	"boss_wake": true, "build_slot_wrapper": true,

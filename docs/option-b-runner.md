@@ -132,6 +132,7 @@ For an individual held run only the owner settles, the boss proposes the merge a
 | `mem_floor_mb` | `1024` | MemAvailable below this holds new runs |
 | `usage_max_age_s` | `600` | a usage reading older than this is unknown and holds new runs |
 | `usage_require_5h` | `on` | an empty 5-hour field is unknown and holds new runs; `off` accepts a plan that reports no 5-hour window |
+| `task_total_budget_usd` | `off` | combined stop for each task across all attempts, including coding, subagents, judges and eval. See [Task budget](#task-budget) |
 | `task_budget_usd` | `5` | a run whose coding sessions cost more at API prices is stopped and marked FAIL `budget: ...`; judge sessions do not count (see `judge_budget_usd`); `off` = no cap. The owner can raise it for one task (see [Task budget](#task-budget)) |
 | `budget_warn_pct` | `50,75` | parts of the task's limit, in percent, at which the working task session is told once per run: at the first to commit, push and open or update its PR, at the later ones to wrap up; `off` = no warnings |
 | `retry_min_headroom_pct` | `33` | `hivemill task retry` refuses a task with less than this percent of its limit left; raising the task's budget restores the headroom; `off` = no check |
@@ -513,6 +514,28 @@ A later answer takes an approval back. When someone who may approve the hold ans
 `task_budget_usd` is cumulative for a task across retries and stopped/restarted attempts. It counts the task's coding sessions only: judge sessions have their own cumulative cap, `judge_budget_usd`, checked before each judge starts (past it the run is held for the owner instead of judged again). Admission checks this estimate before launching another session, and active-run checks use the same total. Under the limit, the working session gets one message at each `budget_warn_pct` threshold (saved on the run, so a restart does not repeat it). A run that fails on budget keeps its PR: after the 30-minute drop grace the PR becomes a draft with one comment naming the spend and the limit, and the next run of the task marks it ready again; a cancel still closes it. A retry needs `retry_min_headroom_pct` of the limit left. Raising the configured cap or setting it to `off` retains its existing semantics. Costs are estimates from available session transcripts at model prices, not actual invoiced spend. Missing transcript coverage remains a separate accounting limitation.
 
 ### Task budget
+
+For one total across coding and review, the owner can run `hivemill config task_total_budget_usd 4`.
+The setting applies separately to every task in this factory. The default is `off`. A positive amount
+keeps the existing coding and judge checks in force and adds a stop at or above the combined amount.
+Per-task coding overrides and automatic extensions cannot raise it.
+
+The runner checks before dispatch, retry, a new round, review and judge launches, including all eval
+modes. It also checks active coding and judging passes and their Stop hooks. A combined budget stop
+preserves the branch and PR, including in an eval. A successful full eval still closes its PR and
+deletes its branch. Use `eval --judge-only` for a draft you intend to keep.
+
+Costs cover all attempts with the same task ID, including registered reviewer sessions, `/code-review`
+children and workflow agents. The runner reads the transcripts together and keeps the highest
+cumulative estimate seen per session. Repeated `session.ended` snapshots never add another charge.
+Missing, malformed or unpriced usage blocks further work. Restore transcript coverage before retrying.
+A fresh session has up to 90 seconds to create its first transcript. While it is missing, supervision
+waits without sending another prompt or relaunching the session.
+
+This is a stop threshold based on observed API-price estimates. A request can finish above the threshold
+before usage arrives or the next pass runs. Claude subscription percentages, work outside the task's
+registered transcripts (including independent commands), and usage that has yet to sync are outside
+the estimate.
 
 The owner can raise the limit of one task by approving the boss's proposal (`hivemill ask add --action 'task budget T-1234 25' ...`, answered "yes"), or with `hivemill task budget T-1234 25 --owner-words 'raise the budget of T-1234 to $25'` (single quotes keep the shell from expanding `$25`). A boss may run it only when the quote is the owner's whole latest message and names that task and amount, and each message is used once; planner and task sessions are refused. Up to `boss_budget_max_usd` (default `40`) the boss sets a task budget, or `task_budget_usd`, on its own: `hivemill task budget T-1234 18 --reason 'WHY'`, recorded `by=boss` with the reason, as a `boss.decision` event and one owner alert line ([boss chat](hivemill-planner.md#boss-chat)). The value only raises: it must be above the task's current limit, and a later higher `task_budget_usd` wins. It changes no other task and resets no cost, so the check still compares the spend of all attempts. Setting it writes a `task.budget` event and one owner alert line. `hivemill task show` and `hivemill run status T` print the effective limit and its source. The usage halts ignore it.
 

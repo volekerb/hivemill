@@ -187,6 +187,9 @@ func (r *Runner) reviewStage(run *Run) bool {
 	env := fmt.Sprintf("export HIVEMILL_PR=%s HIVEMILL_PR_URL=%s HIVEMILL_HEAD=%s HIVEMILL_BASE=%s HIVEMILL_TASK=%s; ",
 		shlex.Quote(pr), shlex.Quote(run.PRURL), shlex.Quote(head), shlex.Quote(or(run.Base, "main")), shlex.Quote(run.Task))
 	for {
+		if r.stopTotalBudget(run) {
+			return true
+		}
 		rc, text, done, err := r.reviewJob(run, head, env+cmd, limit)
 		if !done {
 			why := "waiting on review since " + rv.Since

@@ -28,6 +28,13 @@ func SessionCosts(root string, sessions []string) map[string]Bucket {
 	return out
 }
 
+// MissingTranscript identifies a registered session whose parent file is absent.
+type MissingTranscript string
+
+func (e MissingTranscript) Error() string {
+	return fmt.Sprintf("session %q has no transcript", string(e))
+}
+
 // SessionCostsComplete reads usage and API-price estimates for accounting. Unlike
 // SessionCosts, it returns no totals on cancellation, traversal/read errors,
 // malformed JSON, oversized lines, or a requested session with no transcript.
@@ -51,6 +58,7 @@ func sessionCosts(ctx context.Context, root string, sessions []string, strict, a
 	}
 	out := map[string]Bucket{}
 	seen := map[string]bool{}
+	parents := map[string]bool{}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -77,6 +85,9 @@ func sessionCosts(ctx context.Context, root string, sessions []string, strict, a
 		if !all && !want[owner] {
 			return nil
 		}
+		if requireAll && !sub {
+			parents[owner] = true
+		}
 		b := out[owner]
 		b.Key = owner
 		if workflow && strings.HasPrefix(parts[len(parts)-1], "agent-") {
@@ -101,8 +112,8 @@ func sessionCosts(ctx context.Context, root string, sessions []string, strict, a
 		}
 		if requireAll {
 			for _, id := range sessions {
-				if _, ok := out[id]; !ok {
-					return nil, fmt.Errorf("session %q has no transcript", id)
+				if !parents[id] { // child usage alone cannot attest to the parent session
+					return nil, MissingTranscript(id)
 				}
 			}
 		}
