@@ -52,6 +52,13 @@ for ten minutes, including after a restart. Check the login in Herdr on the affe
 probe clears the alert. New tasks wait for the next placement without using a coding retry. This applies to local
 fallbacks and the one local usage probe too. A Claude login failure leaves CI eligibility unchanged.
 
+Verification note: `TestClaudeAuthAdmission` checks that a signed-out login, an unexpected method, a timeout, a
+missing executable and unreadable output each refuse the launch without leaking account details, and that a successful
+login starts the session after exactly one probe. `TestClaudeAuthCooldownAndRecovery` checks that repeated invalid
+logins raise one alert and start no session, and that a later successful login launches and clears the cooldown and the
+alert. Both tests answer the probe with a fake Herdr stub, so they test the runner's decisions only. They do not verify
+the login of a real machine; check that in Herdr on the machine itself.
+
 ### Gate proofs
 
 The gate re-runs the `test:` and `cmd:` proofs on the run's machine (the eval re-run and the goal's checks too), in the
