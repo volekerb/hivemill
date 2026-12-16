@@ -239,10 +239,10 @@ Stop new paid actions on unknown usage or overrun. Request a safe stop only for 
 
 Open one issue for each change larger than a small fix, reusing existing issues. Use one task and branch per PR. Start with a failing regression, show the fix, then run the nearest entry point with both an allowed and a refused case. Use synthetic fixtures in the repository. Keep real transcripts, user paths, hostnames and job files private.
 
-Operators can verify changes 01–04 from the repository root. The subshell keeps the next command in the same directory.
+Run the four regression tests for changes 01–04 from the repository root.
 
 ~~~sh
-(cd go && go test -count=1 -v ./internal/hm -run '^Test(ClaudeAuthAdmission|QuotaWindowRegression|NotRunInlineCounts|CIStartUnknownNotRelaunched)$')
+cd go && go test -count=1 -v ./internal/hm -run '^Test(ClaudeAuthAdmission|QuotaWindowRegression|NotRunInlineCounts|CIStartUnknownNotRelaunched)$'
 ~~~
 
 Look for exit code 0 and four top-level `--- PASS:` lines, one for each test below. A missing name, a skipped test or a run with no matching tests leaves the check incomplete.
@@ -252,9 +252,7 @@ Look for exit code 0 and four top-level `--- PASS:` lines, one for each test bel
 * `TestNotRunInlineCounts` checks that inline Node test counts with skips do not send work back to the coder when the same command passed on the current head. Missing, stale or failed proof still blocks.
 * `TestCIStartUnknownNotRelaunched` checks that a checkout or head verification timeout leaves the job in preparation. If the launcher may have started CI but its receipt is missing, later passes and restarts must not launch it again. An operator still has to reconcile the job.
 
-The [worker guard](../worker-guard-go.md) rejects the literal `$` anchor in the test pattern. Leave this command to the operator and use the recorded output as evidence. Do not assign the command to a guarded worker.
-
-The shared smoke suite below also starts at the repository root. Use the repository's Go toolchain and a current `origin/main`.
+Return to the repository root before running the shared smoke suite below. Use the repository's Go toolchain and a current `origin/main`.
 
 ~~~sh
 cd go
