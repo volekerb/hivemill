@@ -38,6 +38,20 @@ Each skipped machine and its reason go into the `task.dispatched` event (`skippe
 When `session_machines` is set, the dispatch memory cap (`mem_floor_mb`) checks the coordinator only when the
 session would run there. A busy coordinator then does not hold dispatch while a worker has room.
 
+### Claude login before launch
+
+Before starting or resuming a Claude session, the runner uses `hc exec --timeout 15` on its target Herdr core to run
+`claude auth status` in the session directory. The check uses the launch environment and any GitHub credential wrapper.
+It sends no prompt. The required `authMethod` is `claude.ai` by default. If a different billing route is intentional,
+set `hivemill config claude_auth_method METHOD` to the exact method reported by your CLI. Verify the billing route
+before changing it. The check establishes local sign-in only. It cannot confirm remaining quota or a future response.
+
+A signed-out result, unexpected method, missing executable, timeout or unreadable status prevents launch. The runner
+records the reason without storing account details. It alerts once per condition and skips that core for new sessions
+for ten minutes, including after a restart. Check the login in Herdr on the affected machine. A subsequent successful
+probe clears the alert. New tasks wait for the next placement without using a coding retry. This applies to local
+fallbacks and the one local usage probe too. A Claude login failure leaves CI eligibility unchanged.
+
 ### Gate proofs
 
 The gate re-runs the `test:` and `cmd:` proofs on the run's machine (the eval re-run and the goal's checks too), in the

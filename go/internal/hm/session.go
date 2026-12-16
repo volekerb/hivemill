@@ -109,22 +109,114 @@ func (r *Runner) StartSession(run *Run, l Launch) (string, error) {
 	if l.Name == BossName && l.Kickoff != "" {
 		return "", fmt.Errorf("%w: the boss gets no kickoff: only the owner types into it", ErrRefused)
 	}
-	task, goal := l.Task, ""
-	if run != nil {
-		task, goal = run.Task, run.Goal
+	checked, err := r.prepareLaunch(run, l)
+	if err != nil {
+		return "", err
 	}
+	return r.startSession(run, checked)
+}
+
+// checkedLaunch pins the environment, command and target of a successful
+// preflight. It is local to this launch and never persisted or reused.
+type checkedLaunch struct {
+	Launch
+	argv       []string
+	home       Env
+	stable, on string
+}
+
+func (r *Runner) prepareLaunch(run *Run, l Launch) (*checkedLaunch, error) {
 	// a local session of a stable-channel project calls the stable binary; a placed one has its machine's own
 	// hivemill, which forwards here, and its hooks are handed on by the CLI
 	stable := ""
 	if run != nil && l.Machine == "" {
 		stable = r.stableFor(run.Project)
 	}
-	// h is the factory home and user home of the session's machine, files the way to write there.
-	h, files, remote := r.Env, place{r: r}, run.cloned() && l.Machine != ""
+	// h is the factory home and user home of the session's machine.
+	h, remote := r.Env, run.cloned() && l.Machine != ""
+	if remote {
+		h = Env{Home: remoteBase(run.RemoteHome), UserHome: run.RemoteHome}
+	}
+	env := sessionEnv(r.Env.UserHome, l.Name)
+	env["FACTORY_ROLE"], env["FACTORY_HOME"] = l.Role, h.Home
+	if err := prepareSessionDirs(env, l.Machine); err != nil { // before the l.Env overrides: they still apply
+		return nil, err
+	}
+	if remote {
+		env["HOME"] = h.UserHome
+		env["PATH"] = strings.ReplaceAll(strings.TrimSuffix(remotePATH, ":$PATH")+":/usr/bin:/bin:/usr/sbin:/sbin", "$HOME", h.UserHome)
+	}
+	for k, v := range l.Env {
+		if remote && strings.HasSuffix(k, "_FILE") {
+			v = r.mapHome(v, run.RemoteHome)
+		}
+		env[k] = v
+	}
+	if stable != "" { // `hivemill` in the session's shell is the stable one too
+		env["PATH"] = filepath.Dir(stable) + string(os.PathListSeparator) + env["PATH"]
+	}
+	keys := make([]string, 0, len(env))
+	for k := range env {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	argv := []string{"env", "-i"}
+	for _, k := range keys {
+		argv = append(argv, k+"="+env[k])
+	}
+	policy, err := r.sessionCredentialPolicy(l, h.UserHome)
+	if err != nil {
+		return nil, err
+	}
+	if policy != "" {
+		bin, err := SelfBinary()
+		if err != nil {
+			return nil, fmt.Errorf("worker credential binary unavailable")
+		}
+		if stable != "" {
+			bin = stable
+		}
+		if l.Machine != "" {
+			bin = remoteBin(h.UserHome)
+		}
+		check := append(append([]string{}, argv...), bin, "worker-credential", "session-check", policy)
+		var rc int
+		var out, errs string
+		if l.Machine != "" {
+			rc, out, errs = r.Tools.sessionCheck("exec", "--on", l.Machine, "--timeout", "15", "sh", "-c", "cd "+shlex.Quote(l.Cwd)+" || exit "+strconv.Itoa(noCwd)+"; exec "+quoteAll(check))
+			if rc == noCwd { // not the check: the machine stays in placement and the run fails
+				return nil, fmt.Errorf("cannot enter %s on %s: session not started", l.Cwd, l.Machine)
+			}
+		} else {
+			rc, out = r.Tools.Sh(l.Cwd, 30*time.Second, nil, check...)
+		}
+		if err := r.credentialChecked(l.Machine, rc, errs+"\n"+out); err != nil {
+			return nil, err
+		}
+		argv = append(argv, bin, "worker-credential", "session", policy)
+	}
+	argv = append(argv, "claude")
+	on := l.Machine
+	if on == "" {
+		on = coreFromStatus(r.Tools.sessionCheck("server", "status"))
+	}
+	if err := r.checkClaudeAuth(l, on, argv); err != nil {
+		return nil, err
+	}
+	return &checkedLaunch{Launch: l, argv: argv, home: h, stable: stable, on: on}, nil
+}
+
+func (r *Runner) startSession(run *Run, checked *checkedLaunch) (string, error) {
+	l, h, stable := checked.Launch, checked.home, checked.stable
+	files, remote := place{r: r}, run.cloned() && l.Machine != ""
+	task, goal := l.Task, ""
+	if run != nil {
+		task, goal = run.Task, run.Goal
+	}
 	var settings string
 	var err error
 	if remote {
-		h, files = Env{Home: remoteBase(run.RemoteHome), UserHome: run.RemoteHome}, r.at(run)
+		files = r.at(run)
 		settings, err = r.remoteSettings(l.Machine, run.RemoteHome, l.Role)
 	} else {
 		settings, err = renderSettings(r.Env, l.Role, stable)
@@ -156,66 +248,7 @@ func (r *Runner) StartSession(run *Run, l Launch) (string, error) {
 	} else {
 		args = append(args, "--session-id", sid)
 	}
-	env := sessionEnv(r.Env.UserHome, l.Name)
-	env["FACTORY_ROLE"], env["FACTORY_HOME"] = l.Role, h.Home
-	if err := prepareSessionDirs(env, l.Machine); err != nil { // before the l.Env overrides: they still apply
-		return "", err
-	}
-	if remote {
-		env["HOME"] = h.UserHome
-		env["PATH"] = strings.ReplaceAll(strings.TrimSuffix(remotePATH, ":$PATH")+":/usr/bin:/bin:/usr/sbin:/sbin", "$HOME", h.UserHome)
-	}
-	for k, v := range l.Env {
-		if remote && strings.HasSuffix(k, "_FILE") {
-			v = r.mapHome(v, run.RemoteHome)
-		}
-		env[k] = v
-	}
-	if stable != "" { // `hivemill` in the session's shell is the stable one too
-		env["PATH"] = filepath.Dir(stable) + string(os.PathListSeparator) + env["PATH"]
-	}
-	keys := make([]string, 0, len(env))
-	for k := range env {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	argv := []string{"env", "-i"}
-	for _, k := range keys {
-		argv = append(argv, k+"="+env[k])
-	}
-	policy, err := r.sessionCredentialPolicy(l, h.UserHome)
-	if err != nil {
-		return "", err
-	}
-	if policy != "" {
-		bin, err := SelfBinary()
-		if err != nil {
-			return "", fmt.Errorf("worker credential binary unavailable")
-		}
-		if stable != "" {
-			bin = stable
-		}
-		if l.Machine != "" {
-			bin = remoteBin(h.UserHome)
-		}
-		check := append(append([]string{}, argv...), bin, "worker-credential", "session-check", policy)
-		var rc int
-		var out, errs string
-		if l.Machine != "" {
-			rc, out, errs = r.Tools.HC("exec", "--on", l.Machine, "sh", "-c", "cd "+shlex.Quote(l.Cwd)+" || exit "+strconv.Itoa(noCwd)+"; exec "+quoteAll(check))
-			if rc == noCwd { // not the check: the machine stays in placement and the run fails
-				return "", fmt.Errorf("cannot enter %s on %s: session not started", l.Cwd, l.Machine)
-			}
-		} else {
-			rc, out = r.Tools.Sh(l.Cwd, 30*time.Second, nil, check...)
-		}
-		if err := r.credentialChecked(l.Machine, rc, errs+"\n"+out); err != nil {
-			return "", err
-		}
-		argv = append(argv, bin, "worker-credential", "session", policy)
-	}
-	argv = append(argv, "claude")
-	argv = append(argv, args...)
+	argv := append(checked.argv, args...)
 	script := filepath.Join(dir, l.Name+".sh")
 	quoted := make([]string, len(argv))
 	for i, a := range argv {
@@ -242,15 +275,13 @@ func (r *Runner) StartSession(run *Run, l Launch) (string, error) {
 	// Pin the terminal to this machine: an hc wrapper may place worker-named terminals elsewhere, where the hook
 	// binary and the factory DB are not local.
 	runArgs := []string{"run", "--bg", "--no-parent", "--name", l.Name, "--cwd", l.Cwd}
-	on := l.Machine // a placed session: its hivemill forwards to this coordinator
-	if on != "" {
+	on := checked.on // a placed session: its hivemill forwards to this coordinator
+	if l.Machine != "" {
 		if !remote { // clone-mode worktrees were trusted when created
 			if err := r.trustOn(on, l.Cwd); err != nil {
 				fmt.Fprintf(os.Stderr, "hivemill: trust %s on %s: %v (the trust dialog may show)\n", l.Cwd, on, err)
 			}
 		}
-	} else {
-		on = r.coreName()
 	}
 	runArgs = append(runArgs, r.herdrLabels(l, task, on)...)
 	if on != "" {
@@ -410,7 +441,10 @@ func sessionPath(userHome string) string {
 
 // coreName is the name of the local hc core ("" when hc cannot say).
 func (r *Runner) coreName() string {
-	rc, out, _ := r.Tools.HC("server", "status")
+	return coreFromStatus(r.Tools.HC("server", "status"))
+}
+
+func coreFromStatus(rc int, out string, _ string) string {
 	if rc != 0 {
 		return ""
 	}
