@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"factory/go/internal/guard"
 )
 
 // A PR body or session summary that admits a cmd:/test: criterion or a required check was not run is not a finished PR:
@@ -332,6 +334,9 @@ func (r *Runner) notRunFind(run *Run, rec *GateRecord, pr *PR, summary string) (
 		}
 		primary := false
 		for _, c := range crit {
+			if c.RunnerOnly && strings.Contains(quote, c.Proof) {
+				return why, quote, nil
+			}
 			primary = primary || (fmt.Sprint(c.ID) == n && (c.Kind == "cmd" || c.Kind == "test"))
 		}
 		if !primary {
@@ -342,7 +347,7 @@ func (r *Runner) notRunFind(run *Run, rec *GateRecord, pr *PR, summary string) (
 				if fmt.Sprint(c.ID) != a || slices.Contains(ids, c.ID) {
 					continue
 				}
-				if c.Kind != "cmd" && c.Kind != "test" { // not one the worker can run itself: the owner's hold
+				if c.RunnerOnly || c.Kind != "cmd" && c.Kind != "test" || guard.Check(c.Proof, run.Worktree, "coder", false) != nil {
 					return why, quote, nil
 				}
 				ids = append(ids, c.ID)
@@ -433,11 +438,24 @@ func (r *Runner) gateReran(run *Run, rec *GateRecord, crit []Criterion, check, q
 	for _, m := range notRunSubjectRe.FindAllStringSubmatch(codeSpanRe.ReplaceAllString(quote, "x"), -1) {
 		ids = append(ids, critNumRe.FindAllString(m[1], -1)...)
 	}
+	if run.pr != nil && run.pr.HeadRefOid != rec.Head {
+		return false
+	}
 	for _, n := range ids {
 		passed := false
-		for _, x := range rec.Reruns {
-			if fmt.Sprint(x.ID) == n && x.OK != nil && *x.OK {
-				passed = true
+		for _, c := range crit {
+			if fmt.Sprint(c.ID) == n && (c.Kind == "cmd" || c.Kind == "test") {
+				if c.RunnerOnly && run.pr == nil && run.Head != "" && run.Head != rec.Head {
+					return false
+				}
+				passed = rec.passingProof(c) != nil
+			}
+		}
+		if len(crit) == 0 { // historical number-only admission with no task text
+			for _, x := range rec.Reruns {
+				if fmt.Sprint(x.ID) == n && x.Receipt == nil && x.OK != nil && *x.OK {
+					passed = true
+				}
 			}
 		}
 		if !passed {
@@ -451,7 +469,7 @@ func (r *Runner) gateReran(run *Run, rec *GateRecord, crit []Criterion, check, q
 	// Interpret counts only for a verified proof. A task may still record
 	// the previous round's head in run.Head while the new gate is running.
 	if m := nodeTestReportRe.FindStringSubmatch(quote); m != nil {
-		if run.pr != nil && run.pr.HeadRefOid != rec.Head || !greenProof(crit, rec, m[1]) {
+		if !greenProof(crit, rec, m[1]) {
 			return false
 		}
 		quote = "`" + m[1] + "`"
@@ -480,6 +498,9 @@ func (r *Runner) gateReran(run *Run, rec *GateRecord, crit []Criterion, check, q
 	if !named {
 		return true
 	}
+	if len(checks) == 0 {
+		return false
+	}
 	for _, c := range checks {
 		if x := requiredRecord(rec.Required, c, rec.Head); x == nil || x.OK == nil || !*x.OK {
 			return false
@@ -494,10 +515,8 @@ func greenProof(crit []Criterion, rec *GateRecord, cmd string) bool {
 		if (c.Kind != "cmd" && c.Kind != "test") || cmd == "" || strings.TrimSpace(c.Proof) != cmd {
 			continue
 		}
-		for _, x := range rec.Reruns {
-			if x.ID == c.ID && x.OK != nil && *x.OK {
-				return true
-			}
+		if rec.passingProof(c) != nil {
+			return true
 		}
 	}
 	return false
