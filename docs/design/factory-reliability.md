@@ -239,20 +239,22 @@ Stop new paid actions on unknown usage or overrun. Request a safe stop only for 
 
 Open one issue for each change larger than a small fix, reusing existing issues. Use one task and branch per PR. Start with a failing regression, show the fix, then run the nearest entry point with both an allowed and a refused case. Use synthetic fixtures in the repository. Keep real transcripts, user paths, hostnames and job files private.
 
-Changes 01–04 shipped with four regression tests. Verify them together from the repository root:
+Operators can verify changes 01–04 from the repository root. The subshell keeps the next command in the same directory.
 
 ~~~sh
-cd go && go test -count=1 -v ./internal/hm -run '^Test(ClaudeAuthAdmission|QuotaWindowRegression|NotRunInlineCounts|CIStartUnknownNotRelaunched)$'
+(cd go && go test -count=1 -v ./internal/hm -run '^Test(ClaudeAuthAdmission|QuotaWindowRegression|NotRunInlineCounts|CIStartUnknownNotRelaunched)$')
 ~~~
 
-Require exit 0 and one unindented `--- PASS:` line for each of the four names below. Indented lines are subtests and do not count. A `--- SKIP:` line, a missing name or `no tests to run` means the check is incomplete, even when the command exits 0.
+Look for exit code 0 and four top-level `--- PASS:` lines, one for each test below. A missing name, a skipped test or a run with no matching tests leaves the check incomplete.
 
-* `TestClaudeAuthAdmission`: a failed or unreadable Claude login check stops the session before launch, with no prompt sent.
-* `TestQuotaWindowRegression`: a lower reading in the same quota window cannot release a hold, including after a restart. The guard relies on sampled readings. It cannot recover usage it never observed or stop a model turn already running.
-* `TestNotRunInlineCounts`: inline Node test counts, including skipped subtests, are accepted as results only when the quoted proof passed on the same head. Omitted, failed or stale proofs still block.
-* `TestCIStartUnknownNotRelaunched`: an interrupted CI preparation or launch stays held across scheduler passes and a restart, with no second start. The fix does not determine whether an ambiguous launch ran or recover it. An operator must reconcile it.
+* `TestClaudeAuthAdmission` checks that a failed or unreadable Claude login check prevents both launch and prompt delivery.
+* `TestQuotaWindowRegression` checks that a lower reading in the same quota window cannot release a hold, even after a restart. The runner can only act on samples it has seen. A dispatch hold does not stop a turn already in progress.
+* `TestNotRunInlineCounts` checks that inline Node test counts with skips do not send work back to the coder when the same command passed on the current head. Missing, stale or failed proof still blocks.
+* `TestCIStartUnknownNotRelaunched` checks that a checkout or head verification timeout leaves the job in preparation. If the launcher may have started CI but its receipt is missing, later passes and restarts must not launch it again. An operator still has to reconcile the job.
 
-Return to the repository root before running the next block. The following existing tests form the shared smoke suite. Run from the repository root with the repository's Go toolchain and current `origin/main`.
+The [worker guard](../worker-guard-go.md) rejects the literal `$` anchor in the test pattern. Leave this command to the operator and use the recorded output as evidence. Do not assign the command to a guarded worker.
+
+The shared smoke suite below also starts at the repository root. Use the repository's Go toolchain and a current `origin/main`.
 
 ~~~sh
 cd go
