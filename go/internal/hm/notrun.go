@@ -411,6 +411,13 @@ func (r *Runner) holdNotRun(run *Run, rec *GateRecord, sid, summary string) bool
 
 var otherSubjectRe = regexp.MustCompile(`\b(?:suite|smoke|e2e|lint|step|integration|unit\s+tests?|tests?)\b`)
 
+// A Node test report can quote its two counters as well as the command.
+// Match the entire report so an extra command or admission stays visible.
+// Keep this out of admitsNotRun, which also runs without a gate record.
+var nodeTestReportRe = regexp.MustCompile("^\\s*(?:[-*]\\s+)?`([^`]+)`:\\s*exit\\s+0,\\s*" +
+	"(?:`# pass [1-9][0-9]*`,\\s*`# fail 0`|# pass [1-9][0-9]*,\\s*# fail 0)" +
+	`,\s*\d+\s+skipped(?:\s+as on main \(main \d+ tests, branch \d+\))?\.?\s*$`)
+
 // gateReran: the admission is about criterion N, and the gate record of the same head has a passing rerun of N and, when
 // the admitting line names the required commands, a passing run of each of them. The worker's "I did not run it, the
 // gate does" is then true and settled: the gate ran it. A command in backticks may be a required check or the proof of
@@ -440,6 +447,14 @@ func (r *Runner) gateReran(run *Run, rec *GateRecord, crit []Criterion, check, q
 	checks, _, err := r.RequiredChecks(run)
 	if err != nil {
 		return false
+	}
+	// Interpret counts only for a verified proof. A task may still record
+	// the previous round's head in run.Head while the new gate is running.
+	if m := nodeTestReportRe.FindStringSubmatch(quote); m != nil {
+		if run.pr != nil && run.pr.HeadRefOid != rec.Head || !greenProof(crit, rec, m[1]) {
+			return false
+		}
+		quote = "`" + m[1] + "`"
 	}
 	// a command in backticks that is neither a required check nor a proof the gate reran green is something the gate did
 	// not run: fail closed. A green proof is masked out of the words read below: `swift test ...` names no other test.
