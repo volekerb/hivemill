@@ -1,6 +1,7 @@
 package hm
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -8,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -64,16 +66,8 @@ func parseUsage(b []byte, now time.Time) (u Usage, dated bool) {
 		return Usage{AgeS: -1}, false
 	}
 	u = Usage{FiveHour: pctField(m["five_hour_pct"]), SevenDay: pctField(m["seven_day_pct"]), Found: true, AgeS: -1}
-	// A window that has reset since the reading no longer counts: its old percentage would hold dispatch forever, because
-	// only a running session refreshes the file (2026-12-01: 94% from before the weekly reset blocked even the probe run).
-	zero := 0.0
-	if r := pctField(m["seven_day_resets_at"]); r != nil && *r > 0 && !now.Before(time.Unix(int64(*r), 0)) && u.SevenDay != nil {
-		u.SevenDay = &zero
-	}
-	if r := pctField(m["five_hour_resets_at"]); r != nil && *r > 0 && !now.Before(time.Unix(int64(*r), 0)) && u.FiveHour != nil {
-		z := 0.0
-		u.FiveHour = &z
-	}
+	// Keep the reported percentage even after expiry. Only the stale-probe
+	// decision may disregard it, and only if there is no recorded hold.
 	if r := pctField(m["seven_day_resets_at"]); r != nil && *r > 0 {
 		u.SevenDayReset = time.Unix(int64(*r), 0)
 	}
@@ -90,24 +84,32 @@ func parseUsage(b []byte, now time.Time) (u Usage, dated bool) {
 // remoteSkewS is how far ahead of now a remote reading's updated_at may be (clock skew between machines).
 const remoteSkewS = 60
 
-// newestUsage is the newest reading of the local file and the files of the session machines: a session placed on
-// another machine refreshes only that machine's file.
-func (r *Runner) newestUsage(now time.Time) Usage {
-	best, localDated := localUsage(r.Env.UserHome, now)
-	if localDated && best.AgeS < 0 && best.AgeS >= -remoteSkewS {
-		best.AgeS = 0 // the clock stepped back a little: still the newest, not an undated file
+// usageReadings keeps the older samples too. A fresher timestamp can contain
+// a lower percentage for the same provider window. Local wins timestamp ties.
+func (r *Runner) usageReadings(now time.Time) []Usage {
+	local, dated := localUsage(r.Env.UserHome, now)
+	if dated && local.AgeS < 0 && local.AgeS >= -remoteSkewS {
+		local.AgeS = 0
 	}
+	var readings []Usage
 	for _, b := range r.remoteUsageFiles() {
 		u, dated := parseUsage(b, now)
 		if !dated || u.AgeS < -remoteSkewS {
 			continue
 		}
 		u.AgeS = max(u.AgeS, 0)
-		if !best.Found || best.AgeS < 0 || u.AgeS < best.AgeS {
-			best = u
-		}
+		readings = append(readings, u)
 	}
-	return best
+	if len(readings) == 0 || local.AgeS >= 0 {
+		readings = append(readings, local)
+	}
+	slices.SortStableFunc(readings, func(a, b Usage) int { return cmp.Compare(b.AgeS, a.AgeS) })
+	return readings
+}
+
+func (r *Runner) newestUsage(now time.Time) Usage {
+	readings := r.usageReadings(now)
+	return readings[len(readings)-1]
 }
 
 // MemAvailableMB is the free memory of this machine in MB (-1 when it cannot be read): MemAvailable of /proc/meminfo
@@ -148,23 +150,28 @@ func cfgFloat(s Store, key string) (float64, bool) {
 
 // Caps is the state of every dispatch cap at one moment.
 type Caps struct {
-	runError        error
-	daily           dailyUsage
-	Usage           Usage
-	Active          int  // unfinished runs now (Active)
-	Probe           bool // set by DispatchBlock: the usage reading is stale, but one probe run may refresh it
-	MemMB, MemMin   int
-	TodayUSD        map[string]float64 // per project, sessions started today (local time)
-	WeekUSD         float64            // all projects, sessions started in the last 7 days
-	DayCap, WeekCap float64
-	HasDay, HasWeek bool
+	runError                  error
+	daily                     dailyUsage
+	expiredShort, expiredWeek bool
+	Usage                     Usage
+	Active                    int  // unfinished runs now (Active)
+	Probe                     bool // set by DispatchBlock: the usage reading is stale, but one probe run may refresh it
+	MemMB, MemMin             int
+	TodayUSD                  map[string]float64 // per project, sessions started today (local time)
+	WeekUSD                   float64            // all projects, sessions started in the last 7 days
+	DayCap, WeekCap           float64
+	HasDay, HasWeek           bool
 }
 
 // ReadCaps gathers usage, memory and spend. Spend sums the session transcripts at API prices.
 func (r *Runner) ReadCaps(now time.Time) Caps {
-	c := Caps{Usage: r.newestUsage(now), MemMB: MemAvailableMB(), MemMin: cfgInt(r.Store, "mem_floor_mb"),
+	readings := r.usageReadings(now)
+	u := readings[len(readings)-1]
+	c := Caps{Usage: u, MemMB: MemAvailableMB(), MemMin: cfgInt(r.Store, "mem_floor_mb"),
 		TodayUSD: map[string]float64{}}
-	c.daily = dailyUsageAt(r.Store, c.Usage, now)
+	c.daily = usageAt(r.Store, now, readings...)
+	c.expiredWeek = u.SevenDay != nil && !u.SevenDayReset.IsZero() && !u.SevenDayReset.After(now)
+	c.expiredShort = u.FiveHour != nil && !u.FiveHourReset.IsZero() && !u.FiveHourReset.After(now)
 	c.DayCap, c.HasDay = cfgFloat(r.Store, "project_daily_budget_usd")
 	c.WeekCap, c.HasWeek = cfgFloat(r.Store, "weekly_budget_usd")
 	runs, err := r.Store.Runs()
@@ -210,6 +217,35 @@ func (r *Runner) ReadCaps(now time.Time) Caps {
 	return c
 }
 
+// Compare the saved peak as well as the latest raw reading. Do not copy a
+// peak into an empty field or give it the timestamp of a more recent sample.
+func (c Caps) quotaBlock(s Store) string {
+	for _, w := range []struct {
+		pct       *float64
+		peak      *usagePeak
+		expired   bool
+		name, key string
+	}{
+		{c.Usage.FiveHour, c.daily.Short, c.expiredShort, "5h", "max_five_hour_pct"},
+		{c.Usage.SevenDay, c.daily.Week, c.expiredWeek, "7d", "max_seven_day_pct"},
+	} {
+		if (w.pct == nil || w.expired) && w.peak == nil {
+			continue
+		}
+		pct := 0.0
+		if w.pct != nil && !w.expired {
+			pct = *w.pct
+		}
+		if w.peak != nil {
+			pct = max(pct, w.peak.Pct)
+		}
+		if pct >= float64(cfgInt(s, w.key)) {
+			return fmt.Sprintf("usage: %s at %.0f%% (cap %s%%)", w.name, pct, s.Cfg(w.key))
+		}
+	}
+	return ""
+}
+
 // DispatchBlock says why no new run may start now ("" = it may). Active runs are never stopped by these caps.
 func (c *Caps) DispatchBlock(s Store, project string) string {
 	c.Probe = false
@@ -226,11 +262,8 @@ func (c *Caps) DispatchBlock(s Store, project string) string {
 			return "usage unknown: " + why
 		}
 	}
-	if f := c.Usage.FiveHour; f != nil && *f >= float64(cfgInt(s, "max_five_hour_pct")) {
-		return fmt.Sprintf("usage: 5h at %.0f%% (cap %s%%)", *f, s.Cfg("max_five_hour_pct"))
-	}
-	if f := c.Usage.SevenDay; f != nil && *f >= float64(cfgInt(s, "max_seven_day_pct")) {
-		return fmt.Sprintf("usage: 7d at %.0f%% (cap %s%%)", *f, s.Cfg("max_seven_day_pct"))
+	if why := c.quotaBlock(s); why != "" {
+		return why
 	}
 	// with placement, Start applies the floor when the pick is local; a probe always runs here, so it is applied now
 	if c.MemMB >= 0 && c.MemMB < c.MemMin && (!placementOn(s) || c.Probe) {
@@ -259,9 +292,12 @@ func (c Caps) Header(s Store) string {
 		usage += ", UNKNOWN: " + why + "; dispatch held"
 	}
 	usage += ")"
+	if why := c.quotaBlock(s); why != "" {
+		usage += ", dispatch held by " + why
+	}
 	if c.daily.limit > 0 {
 		if c.daily.Ready {
-			usage += fmt.Sprintf(", daily usage %.1f / %.1f percentage points", c.daily.Peak-c.daily.Base, c.daily.limit)
+			usage += fmt.Sprintf(", daily usage %.1f / %.1f percentage points", c.daily.points(), c.daily.limit)
 		} else {
 			usage += ", daily usage: waiting for baseline"
 		}
@@ -393,6 +429,8 @@ func (c Caps) UsageUnknown(s Store) string {
 		return why
 	}
 	switch {
+	case c.expiredWeek || c.expiredShort:
+		return "waiting for a reading after the quota reset"
 	case u.SevenDay == nil:
 		return "the 7-day field is empty"
 	case u.FiveHour == nil && s.Cfg("usage_require_5h") != "off":
@@ -421,13 +459,13 @@ func UsageStale(u Usage, s Store) string {
 func (c Caps) probeAllowed(s Store) bool {
 	u := c.Usage
 	if !u.Found || u.AgeS <= cfgInt(s, "usage_max_age_s") || c.Active > 0 || u.SevenDay == nil ||
-		*u.SevenDay >= float64(cfgInt(s, "max_seven_day_pct")) {
+		c.quotaBlock(s) != "" {
 		return false
 	}
 	if u.FiveHour == nil {
 		return s.Cfg("usage_require_5h") == "off"
 	}
-	return *u.FiveHour < float64(cfgInt(s, "max_five_hour_pct"))
+	return true
 }
 
 // UsageHopeless: dispatch is held on usage and waiting will not help: no reading has ever existed, or the last
@@ -437,6 +475,5 @@ func (c Caps) UsageHopeless(s Store) bool {
 	if !u.Found {
 		return true
 	}
-	over := func(p *float64, key string) bool { return p != nil && *p >= float64(cfgInt(s, key)) }
-	return over(u.SevenDay, "max_seven_day_pct") || over(u.FiveHour, "max_five_hour_pct")
+	return c.quotaBlock(s) != ""
 }
