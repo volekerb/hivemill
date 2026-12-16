@@ -422,6 +422,10 @@ func (r *Runner) Start(id string) error {
 	} else {
 		pl = r.PickMachine()
 	}
+	// Even when no listed machine qualifies, the local fallback must be usable.
+	if why := r.failedClaudeAuth(pl.Machine); why != "" {
+		return fmt.Errorf("%w: %s", ErrRefused, why)
+	}
 	wt, err := r.Clone(t, branch)
 	if err != nil {
 		return err
@@ -448,13 +452,6 @@ func (r *Runner) Start(id string) error {
 		return fmt.Errorf("%w: memory: %d MB available, floor %d MB, and no session machine took it (%s)", ErrRefused, caps.MemMB,
 			caps.MemMin, strings.Join(pl.Skipped, "; "))
 	}
-	// A reused clone may hold the review files of an earlier run of this task: they would make the gate treat the new
-	// session's first mid-work stop as a gate attempt, and they describe another head. An old blocked.md would end its /goal.
-	for _, f := range []string{"findings.json", "evidence.json", "blocked.md", "status.json"} {
-		if mirror == "" { // remoteWorktree removed them in a remote worktree
-			_ = os.Remove(filepath.Join(wt, ".hivemill", f))
-		}
-	}
 	// The worker guard (unchanged) lets a pane push only HEAD:factory/<task> for FACTORY_AGENT
 	// claude-coder-t-NNNN(-aN); the lane's own suffix -a7 keeps the name apart from old-pipeline coders.
 	name := "claude-coder-" + strings.ToLower(id) + "-a7"
@@ -475,6 +472,19 @@ func (r *Runner) Start(id string) error {
 			run.NotRunReturns = old.NotRunReturns
 			run.GuardBlocks, run.LastBlock, run.Resumes = old.GuardBlocks, old.LastBlock, old.Resumes
 			run.LastGuardText, run.LastGuardBlock = old.LastGuardText, old.LastGuardBlock
+		}
+	}
+	// Check the final placement, including the local fallback after a clone
+	// failure. A login refusal leaves the task and any retry mark untouched.
+	checked, err := r.prepareLaunch(run, r.taskLaunch(run))
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrRefused, err)
+	}
+	// A reused clone may hold the review files of an earlier run of this task: they would make the gate treat the new
+	// session's first mid-work stop as a gate attempt, and they describe another head. An old blocked.md would end its /goal.
+	for _, f := range []string{"findings.json", "evidence.json", "blocked.md", "status.json"} {
+		if mirror == "" { // remoteWorktree removed them in a remote worktree
+			_ = os.Remove(filepath.Join(wt, ".hivemill", f))
 		}
 	}
 	if err := r.saveStarted(run, t); err != nil {
@@ -513,7 +523,7 @@ func (r *Runner) Start(id string) error {
 			kick = retryBrief(m.N+1, old, branch, pr, m.Note) + kick
 		}
 	}
-	if err := r.launchTask(run, r.goalPrompt(Harness, run, t, kick)); err != nil {
+	if err := r.launchCheckedTask(run, checked, r.goalPrompt(Harness, run, t, kick)); err != nil {
 		return err
 	}
 	r.printf("RUN %s: %s (%s, effort %s%s) in %s on %s\n", id, name, model, effort, riskNote(risky, why), run.Worktree,
@@ -565,10 +575,22 @@ func (r *Runner) taskEnv(run *Run) map[string]string {
 	return env
 }
 
-// launchTask starts the task session of a run in its clone, with the noreply identity and the scrub terms.
+func (r *Runner) taskLaunch(run *Run) Launch {
+	return Launch{Role: "task", Name: run.Agent, Cwd: run.Worktree, Model: run.Model, Effort: run.Effort,
+		PromptFile: filepath.Join(r.Env.Home, "roles", "hivemill", "task.md"), Env: r.taskEnv(run), Machine: run.Machine}
+}
+
+// launchTask starts a task whose run is already recorded, such as an evaluation.
 func (r *Runner) launchTask(run *Run, kickoff string) error {
-	name, wt, model, effort := run.Agent, run.Worktree, run.Model, run.Effort
-	env := r.taskEnv(run)
+	checked, err := r.prepareLaunch(run, r.taskLaunch(run))
+	if err != nil {
+		return r.taskLaunchFailed(run, err)
+	}
+	return r.launchCheckedTask(run, checked, kickoff)
+}
+
+func (r *Runner) launchCheckedTask(run *Run, checked *checkedLaunch, kickoff string) error {
+	name := run.Agent
 	if list, ok := Terminals(r.Tools); ok && alive(list, true, name) {
 		r.Close(name) // a session left open by an earlier FAIL; its transcript stays resumable by session id
 	}
@@ -579,16 +601,19 @@ func (r *Runner) launchTask(run *Run, kickoff string) error {
 		}
 		_ = touchGroups(file) // never truncated: groups of an earlier round not reaped yet stay
 	}
-	_, err := r.StartSession(run, Launch{Role: "task", Name: name, Cwd: wt, Model: model, Effort: effort,
-		PromptFile: filepath.Join(r.Env.Home, "roles", "hivemill", "task.md"), Kickoff: kickoff, Env: env, Machine: run.Machine})
-	if err != nil {
-		if !r.requeueUnchecked(run, err, "") {
-			r.fail(run, "the session did not start: "+err.Error())
-			_ = r.Store.PutRun(run)
-		}
-		return err
+	checked.Kickoff = kickoff
+	if _, err := r.startSession(run, checked); err != nil {
+		return r.taskLaunchFailed(run, err)
 	}
 	return nil
+}
+
+func (r *Runner) taskLaunchFailed(run *Run, err error) error {
+	if !r.requeueUnchecked(run, err, "") {
+		r.fail(run, "the session did not start: "+err.Error())
+		_ = r.Store.PutRun(run)
+	}
+	return err
 }
 
 // kickoffEnd is the last line of a kickoff.

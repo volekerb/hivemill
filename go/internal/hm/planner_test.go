@@ -20,6 +20,9 @@ type fakeHC struct {
 
 func (f *fakeHC) hc(args ...string) (int, string, string) {
 	f.calls = append(f.calls, args)
+	if isClaudeAuth(args) {
+		return 0, signedInClaude, ""
+	}
 	switch args[0] {
 	case "ls":
 		b, _ := json.Marshal(map[string]any{"terminals": f.terms})

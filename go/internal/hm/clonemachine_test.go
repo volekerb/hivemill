@@ -102,8 +102,12 @@ func cloneRunner(t *testing.T) (*Runner, *SQLite, *fakeRemote, *[]string) {
 		return rc, strings.TrimSpace(out), strings.TrimSpace(errs)
 	}
 	var hc []string
+	r.Tools.HCCheck = nil // this fake also serves session preflights
 	r.Tools.HC = func(args ...string) (int, string, string) {
 		hc = append(hc, strings.Join(args, " "))
+		if isClaudeAuth(args) {
+			return 0, signedInClaude, ""
+		}
 		switch args[0] {
 		case "server":
 			return 0, `{"core": {"name": "coord-core"}}`, ""
