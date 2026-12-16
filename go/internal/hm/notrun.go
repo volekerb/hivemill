@@ -434,6 +434,7 @@ func (r *Runner) gateReran(run *Run, rec *GateRecord, crit []Criterion, check, q
 		return false
 	}
 	// every criterion the line names must have passed, not only the first one admitted
+	verified := map[string]Criterion{}
 	ids := []string{id}
 	for _, m := range notRunSubjectRe.FindAllStringSubmatch(codeSpanRe.ReplaceAllString(quote, "x"), -1) {
 		ids = append(ids, critNumRe.FindAllString(m[1], -1)...)
@@ -442,13 +443,19 @@ func (r *Runner) gateReran(run *Run, rec *GateRecord, crit []Criterion, check, q
 		return false
 	}
 	for _, n := range ids {
+		if _, ok := verified[n]; ok {
+			continue
+		}
 		passed := false
 		for _, c := range crit {
 			if fmt.Sprint(c.ID) == n && (c.Kind == "cmd" || c.Kind == "test") {
 				if c.RunnerOnly && run.pr == nil && run.Head != "" && run.Head != rec.Head {
 					return false
 				}
-				passed = rec.passingProof(c) != nil
+				if passed || rec.passingProof(c) == nil {
+					return false
+				}
+				verified[n], passed = c, true
 			}
 		}
 		if len(crit) == 0 { // historical number-only admission with no task text
@@ -477,7 +484,10 @@ func (r *Runner) gateReran(run *Run, rec *GateRecord, crit []Criterion, check, q
 	// a command in backticks that is neither a required check nor a proof the gate reran green is something the gate did
 	// not run: fail closed. A green proof is masked out of the words read below: `swift test ...` names no other test.
 	rest := quote
-	for _, span := range codeSpanRe.FindAllString(quote, -1) {
+	if verified[id].RunnerOnly {
+		rest = runnerReport(verified, id, quote)
+	}
+	for _, span := range codeSpanRe.FindAllString(rest, -1) {
 		cmd := strings.TrimSpace(strings.Trim(span, "`"))
 		switch {
 		case greenProof(crit, rec, cmd):
@@ -507,6 +517,52 @@ func (r *Runner) gateReran(run *Run, rec *GateRecord, crit []Criterion, check, q
 		}
 	}
 	return true
+}
+
+var runnerLabelRe = regexp.MustCompile("(?i)\\bcriterion\\s*#?(\\d+)\\s+(?:is\\s+an?\\s+)?`\\[runner\\]`\\s+proof\\b")
+var reportedExitRe = regexp.MustCompile(`(?i)\bexit(?:s|ed)?\s+0\b`)
+
+// runnerReport is used only after checking every named criterion's receipt.
+// [runner] in the admitting clause is an ownership label. A separate success
+// report may quote individual arguments of its own verified command. Leave
+// all other spans visible, including additional admissions on this same line.
+func runnerReport(verified map[string]Criterion, id, line string) string {
+	if !strings.Contains(line, "`[runner]`") {
+		return line
+	}
+	masked := codeSpanRe.ReplaceAllStringFunc(line, func(s string) string { return strings.Repeat("x", len(s)) })
+	ends := clauseEndRe.FindAllStringIndex(masked, -1)
+	ends = append(ends, []int{len(line), len(line)})
+	var out strings.Builder
+	start := 0
+	for _, end := range ends {
+		prose, clause := masked[start:end[1]], line[start:end[1]]
+		start = end[1]
+		if notRunRe.MatchString(prose) {
+			clause = runnerLabelRe.ReplaceAllStringFunc(clause, func(label string) string {
+				if runnerLabelRe.FindStringSubmatch(label)[1] == id {
+					return strings.Replace(label, "`[runner]`", "runner", 1)
+				}
+				return label
+			})
+		} else if reportedExitRe.MatchString(prose) {
+			for _, m := range notRunSubjectRe.FindAllStringSubmatch(prose, -1) {
+				c, ok := verified[m[1]]
+				if !ok || m[1] == id || c.Expect != "exit 0" {
+					continue
+				}
+				words := strings.Fields(c.Proof)
+				clause = codeSpanRe.ReplaceAllStringFunc(clause, func(span string) string {
+					if slices.Contains(words, span[1:len(span)-1]) {
+						return "x"
+					}
+					return span
+				})
+			}
+		}
+		out.WriteString(clause)
+	}
+	return out.String()
 }
 
 // greenProof: cmd is the proof of a cmd: or test: criterion whose rerun in the gate record passed.

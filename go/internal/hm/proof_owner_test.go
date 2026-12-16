@@ -226,3 +226,106 @@ func TestRunnerProofPersistedGate(t *testing.T) {
 		t.Fatal("proof applied to a different head")
 	}
 }
+
+const (
+	canaryWorkerProof = "grep -Fq TestClaudeAuthCooldownAndRecovery docs/hivemill-machines.md"
+	canaryProofs      = "1. docs - cmd: " + canaryWorkerProof + " => exit 0\n2. check both - cmd: [runner] cd go && go test -count=1 -v ./internal/hm -run '^Test(ClaudeAuthAdmission|ClaudeAuthCooldownAndRecovery)$' => exit 0"
+	canaryPassed      = "--- PASS: TestClaudeAuthAdmission (0.01s)\n--- PASS: TestClaudeAuthCooldownAndRecovery (0.01s)\nPASS\n"
+	canaryDisclosure  = "Criterion 2 is a `[runner]` proof, so the gate owns it and I didn't run it."
+	canaryReply       = "- **Proofs:** criterion 1, the `grep` for `TestClaudeAuthCooldownAndRecovery`, exits 0. " + canaryDisclosure
+)
+
+func TestRunnerProofDisclosureStopHook(t *testing.T) {
+	const body = "Docs-only change: no Go tests were run or changed, 0 tests ran on main and 0 on the branch.\n\n<details>\n- Criterion 2: runner proof pending\n</details>"
+	for _, tc := range []struct {
+		name, reply string
+		rc          int
+		blocked     bool
+	}{
+		{"reported", canaryReply, 0, false},
+		{"failed", canaryReply, 1, true},
+		{"extra command", canaryReply + " Required check `make extra` was skipped.", 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, s, run := notRunFixture(t, body)
+			if err := s.UpdateTask(run.Task, map[string]any{"acceptance": canaryProofs}); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(run.Worktree, ".hivemill", "evidence.json"), []byte(`{"criteria":[{"id":1}]}`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			worker, runner := 0, 0
+			r.Tools.Sh = func(_ string, _ time.Duration, _ []string, argv ...string) (int, string) {
+				switch {
+				case argv[len(argv)-1] == canaryWorkerProof:
+					worker++
+				case argv[0] == "go":
+					runner++
+					return tc.rc, canaryPassed
+				}
+				return 0, ""
+			}
+			input, _ := json.Marshal(map[string]string{"session_id": "s-1", "last_assistant_message": tc.reply})
+			if err := r.GateHook(bytes.NewReader(input), &bytes.Buffer{}); err != nil {
+				t.Fatal(err)
+			}
+			got, err := s.Run(run.Task)
+			if err != nil || worker != 1 || runner != 1 || got.NotRunReturns != 0 || got.Round != 1 {
+				t.Fatalf("err=%v worker=%d runner=%d hold=%q", err, worker, runner, got.MergeHold)
+			}
+			if held := strings.Contains(got.MergeHold, "required check not run"); held != tc.blocked {
+				t.Fatalf("unexpected hold %q, want blocked=%v", got.MergeHold, tc.blocked)
+			}
+		})
+	}
+}
+
+func TestRunnerProofDisclosureChecks(t *testing.T) {
+	r, s, run, rec, _ := notRunReturnFixture(t, "")
+	if err := s.UpdateTask(run.Task, map[string]any{"acceptance": canaryProofs}); err != nil {
+		t.Fatal(err)
+	}
+	crit := Criteria(canaryProofs)
+	r.Tools.Sh = func(string, time.Duration, []string, ...string) (int, string) { return 0, canaryPassed }
+	rec.Reruns = r.RerunProofs(run, crit, t.TempDir())
+	run.pr = &PR{State: "OPEN", HeadRefOid: rec.Head}
+	for _, tc := range []struct {
+		name, reply string
+		blocked     bool
+	}{
+		{"label", canaryDisclosure, false},
+		{"repeated", canaryReply + " " + canaryReply, false},
+		{"other argument", strings.Replace(canaryReply, "`grep`", "`make extra`", 1), true},
+		{"other admission", canaryReply + " `make extra` was skipped.", true},
+		{"other check", canaryReply + " Required check not run.", true},
+		{"same clause", strings.TrimSuffix(canaryReply, ".") + ", nor `grep`.", true},
+		{"wrong owner", strings.Replace(canaryDisclosure, "Criterion 2", "Criterion 1", 1), true},
+		{"other marker", strings.Replace(canaryDisclosure, "[runner]", "[runner] true", 1), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if why := r.notRunWhy(run, rec, run.pr, tc.reply); (why != "") != tc.blocked {
+				t.Errorf("why=%q, want blocked=%v", why, tc.blocked)
+			}
+		})
+	}
+	good := rec.Reruns
+	for _, reruns := range [][]Rerun{good[1:], good[:1], {good[0], good[1], good[1]}} {
+		rec.Reruns = reruns
+		if r.notRunWhy(run, rec, run.pr, canaryReply) == "" {
+			t.Error("accepted a missing or duplicate proof")
+		}
+	}
+	rec.Reruns = good
+	rec.Reruns[1].Receipt.Head = strings.Repeat("b", 40)
+	if r.notRunWhy(run, rec, run.pr, canaryReply) == "" {
+		t.Error("accepted stale runner proof")
+	}
+	rec.Reruns[1].Receipt.Head = rec.Head
+	r.Env.Actor = "" // the owner of the fixture project configures its checks
+	if err := r.SetProjectChecks("www", []string{"make extra"}); err != nil {
+		t.Fatal(err)
+	}
+	if r.notRunWhy(run, rec, run.pr, canaryReply+" Required check `make extra` not run.") == "" {
+		t.Error("accepted missing required check")
+	}
+}
