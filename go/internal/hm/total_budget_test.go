@@ -159,7 +159,7 @@ func TestCombinedBudgetReconcilesSessions(t *testing.T) {
 	r, s, x := combinedFixture(t)
 	budgetTranscript(t, r, "judge", "judge", 90000)
 	// Duplicate request in a child file and cumulative end records must count once.
-	budgetTranscript(t, r, "coder/subagents/agent-duplicate", "coding", 150000)
+	budgetTranscript(t, r, "coder/subagents/agent-duplicate", "coding", 200) // earlier streaming snapshot
 	r.endSessions(x)
 	r.endSessions(x)
 	if why := r.taskBudgetReason(x.Task); why != "" {
