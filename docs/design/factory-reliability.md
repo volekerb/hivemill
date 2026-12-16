@@ -239,7 +239,20 @@ Stop new paid actions on unknown usage or overrun. Request a safe stop only for 
 
 Open one issue for each change larger than a small fix, reusing existing issues. Use one task and branch per PR. Start with a failing regression, show the fix, then run the nearest entry point with both an allowed and a refused case. Use synthetic fixtures in the repository. Keep real transcripts, user paths, hostnames and job files private.
 
-The first four proposed tests are `TestClaudeAuthAdmission`, `TestQuotaWindowRegression`, `TestNotRunInlineCounts` and `TestCIStartUnknownNotRelaunched`. Run the new test by name on its own branch and verify that it actually ran. The following existing tests form the shared smoke suite. Run from the repository root with the repository's Go toolchain and current `origin/main`.
+Changes 01–04 shipped with four regression tests. Verify them together from the repository root:
+
+~~~sh
+cd go && go test -count=1 -v ./internal/hm -run '^Test(ClaudeAuthAdmission|QuotaWindowRegression|NotRunInlineCounts|CIStartUnknownNotRelaunched)$'
+~~~
+
+Require exit 0 and one unindented `--- PASS:` line for each of the four names below. Indented lines are subtests and do not count. A `--- SKIP:` line, a missing name or `no tests to run` means the check is incomplete, even when the command exits 0.
+
+* `TestClaudeAuthAdmission`: a failed or unreadable Claude login check stops the session before launch, with no prompt sent.
+* `TestQuotaWindowRegression`: a lower reading in the same quota window cannot release a hold, including after a restart. The guard relies on sampled readings. It cannot recover usage it never observed or stop a model turn already running.
+* `TestNotRunInlineCounts`: inline Node test counts, including skipped subtests, are accepted as results only when the quoted proof passed on the same head. Omitted, failed or stale proofs still block.
+* `TestCIStartUnknownNotRelaunched`: an interrupted CI preparation or launch stays held across scheduler passes and a restart, with no second start. The fix does not determine whether an ambiguous launch ran or recover it. An operator must reconcile it.
+
+Return to the repository root before running the next block. The following existing tests form the shared smoke suite. Run from the repository root with the repository's Go toolchain and current `origin/main`.
 
 ~~~sh
 cd go
