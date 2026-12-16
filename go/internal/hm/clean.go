@@ -1965,7 +1965,13 @@ func (r *Runner) gateRunning(machine string) string {
 		return "a gate or a proof rerun runs"
 	}
 	for _, j := range r.ciJobs() {
-		if r.sameMachine(j.Machine) != machine || j.Started.IsZero() || j.Failed != "" {
+		if r.sameMachine(j.Machine) != machine {
+			continue
+		}
+		if j.unresolvedStart() {
+			return "the CI job of " + j.Task + " may be running"
+		}
+		if j.Started.IsZero() || j.Failed != "" {
 			continue
 		}
 		if state, _, err := r.ciJobState(j); err != nil || state == jobRunning {
