@@ -1051,9 +1051,11 @@ func (a *Analyzer) gitFilterBranch(args []string, depth int) error {
 			}
 		}
 		// A glob in an option value, or in a filter string of one word (the shape of an unquoted shell glob), could
-		// become other words or a file name that the script runs. Quoted filters with spaces keep their glob characters.
+		// become other words or a file name that the script runs. Quoted filters with spaces keep their glob characters,
+		// unless the command text has a backslash, which can join an unquoted glob word across a space.
 		isCmd := in(filterBranchCmds, name)
-		if IsDynamic(val, true) || (hasGlob(val) && (!isCmd || !strings.ContainsAny(val, " \t\n"))) {
+		unquotedGlob := !strings.ContainsAny(val, " \t\n") || strings.Contains(a.text, "\\")
+		if IsDynamic(val, true) || (hasGlob(val) && (!isCmd || unquotedGlob)) {
 			return blockf("git filter-branch " + name + " " + pyRepr(val) + ": the value is dynamic and could become a " +
 				"filter that runs a command; write it literally")
 		}

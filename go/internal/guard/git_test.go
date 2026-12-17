@@ -978,6 +978,7 @@ func TestGitRunnersFiltersAndDiffOptions(t *testing.T) {
 		`git filter-branch -d $X HEAD`,
 		`git filter-branch --original * HEAD`,
 		`git filter-branch --msg-filter cat* HEAD`,
+		`git filter-branch --tree-filter bash\ x* HEAD`,
 	} {
 		err := f.check(cmd, f.wt, "coder")
 		if err == nil || IsDelegate(err) {
