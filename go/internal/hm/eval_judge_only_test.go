@@ -155,7 +155,7 @@ func TestEvalJudgeOnlyConflict(t *testing.T) {
 	if w.run.State != Gated || w.run.CI.Conflict == 0 {
 		t.Fatalf("unknown mergeable: state %s, conflict since %d", w.run.State, w.run.CI.Conflict)
 	}
-	w.run.CI.Conflict, w.run.CI.Polled = 1, 0
+	w.mergeable, w.run.CI.Conflict, w.run.CI.Polled = "CONFLICTING", 1, 0
 	w.r.gated(w.run)
 	w.judged(t, "CI: pending after")
 	w.judged(t, "CONFLICTING with main")
