@@ -2116,17 +2116,28 @@ func (a *Analyzer) downloadTargets(name string, args []string, stdin stdinChanne
 		}
 		outs = append(outs, pages...)
 	}
+	namesBytes := 0
+	for _, f := range outs {
+		namesBytes += len(expand(f))
+	}
 	joinN, joinBytes := 0, 0 // every name is checked again in each further directory, with the directory in front
 	for i, d := range dirs {
 		if i > 0 {
 			joinN += len(outs) + 1
 		}
 		if d != "" {
-			joinBytes += (len(outs) + 1) * (len(expand(d)) + 2)
+			joinBytes += (len(outs)+1)*(len(expand(d))+2) + namesBytes
 		}
 	}
-	if !budget.take(joinN, joinBytes) {
-		return nil, downloadTooMany
+	if !budget.take(joinN, joinBytes) { // too many to check: refuse, keeping in one directory the names the substitution scan reads
+		verdict, dirs, byURL = downloadTooMany, dirs[:1], false
+		var keep []string
+		for _, f := range outs {
+			if strings.ContainsAny(f, "$`") {
+				keep = append(keep, f)
+			}
+		}
+		outs = keep
 	}
 	for _, d := range dirs {
 		if byURL {

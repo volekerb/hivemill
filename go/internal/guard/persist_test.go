@@ -960,6 +960,17 @@ func TestDownloadExpansionPerCommand(t *testing.T) {
 		c.blocked("curl --output-dir /tmp/d --output-dir /tmp/e --output-dir /tmp/f "+g400, "coder", "/tmp")
 		c.allowed("curl --output-dir '/tmp/"+strings.Repeat("x", 1<<16)+"' -O 'https://h/{a,b}'", "coder", "/tmp")
 		c.blocked("curl --output-dir '/tmp/"+strings.Repeat("x", 600<<10)+"' -O 'https://h/{a,b}'", "coder", "/tmp")
+		// the name joined after each directory counts too
+		long := "/" + strings.Repeat("x", 300<<10)
+		c.allowed("curl --output-dir /tmp/d -o '"+long+"' https://h/a", "coder", "/tmp")
+		c.blocked("curl --output-dir /tmp/d --output-dir /tmp/e --output-dir /tmp/f --output-dir /tmp/g -o '"+long+"' https://h/a", "coder", "/tmp")
+		// over the budget, the substitution names stay for the scan of text that may never run
+		a := &Analyzer{Role: "coder"}
+		words := []string{"--output-dir", "a", "--output-dir", "b", "--output-dir", "c", "-o", "$(echo ~/.bashrc)", "-O", "https://h/" + group(400, "b")}
+		raw, v := a.downloadTargets("curl", words, stdinChannel{})
+		if v != downloadTooMany || len(raw) != 1 || !strings.Contains(raw[0], "$(echo ~/.bashrc)") {
+			t.Errorf("over the budget: %v, %q", v, raw)
+		}
 	})
 
 	t.Run("per command", func(t *testing.T) {
