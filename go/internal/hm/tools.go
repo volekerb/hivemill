@@ -22,7 +22,10 @@ type Tools struct {
 	Git func(repo string, args ...string) (int, string, string)
 	GH  func(input string, args ...string) (int, string, string)
 	HC  func(args ...string) (int, string, string)
-	Sh  func(dir string, timeout time.Duration, env []string, argv ...string) (int, string)
+	// HCCheck bounds the client side of the session preflight, including
+	// when Herdr cannot deliver an exec request to a remote core.
+	HCCheck func(args ...string) (int, string, string)
+	Sh      func(dir string, timeout time.Duration, env []string, argv ...string) (int, string)
 	// Detach starts a background job that outlives this process (localjob.go). nil: local CI jobs run inline.
 	Detach func(dir, logfile, lockfile string, env []string, argv ...string) (int, error)
 }
@@ -45,6 +48,9 @@ func RealTools(e Env) Tools {
 		},
 		HC: func(args ...string) (int, string, string) {
 			return run(90*time.Second, "", "", nil, append([]string{"hc"}, args...)...)
+		},
+		HCCheck: func(args ...string) (int, string, string) {
+			return run(20*time.Second, "", "", nil, append([]string{"hc"}, args...)...)
 		},
 		Sh: func(dir string, timeout time.Duration, env []string, argv ...string) (int, string) {
 			rc, out, errs := run(timeout, dir, "", env, argv...)

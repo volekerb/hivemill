@@ -44,7 +44,7 @@ func proofDryRun(r *hm.Runner, s *hm.SQLite, project, spec, acceptance string, s
 		return nil
 	}
 	return hm.ProofDryRunProblems(spec, acceptance, limit, func(c hm.Criterion) (int, string) {
-		return hm.DryRunProof(ctx, clone, c.Kind, c.Proof, limit)
+		return hm.DryRunCriterion(ctx, clone, c, limit)
 	})
 }
 

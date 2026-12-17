@@ -64,6 +64,7 @@ func TestAcceptanceChangeInvalidatesGate(t *testing.T) {
 	// a direct merge (hivemill merge) takes the same way back, and drops the owner's approval of the old text
 	f := gatedOn(t, Merging)
 	f.run.TierApproved = f.run.Head
+	f.run.TierApproval = &HeldApproval{Head: f.run.Head, Hold: "tier T3 is above " + MaxMechTier + "; the owner merges", At: nowISO(), By: "owner"}
 	if err := f.s.UpdateTask(f.run.Task, map[string]any{"acceptance": twoCriteria}); err != nil {
 		t.Fatal(err)
 	}

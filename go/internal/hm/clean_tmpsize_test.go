@@ -65,6 +65,7 @@ func TestTmpScratchReportListsLargestSessions(t *testing.T) {
 
 func TestTmpScratchSizeTrimLargestFirstUnderPressure(t *testing.T) {
 	f := newCleanFix(t)
+	knownScratchEnv(f)
 	tmp := zzTmp(t, f, nil)
 	a := tmpSess(t, tmp, "aaa", 3, time.Hour)
 	b := tmpSess(t, tmp, "bbb", 2, time.Hour)
@@ -95,6 +96,7 @@ func TestTmpScratchSizeTrimKeepsLiveAndRecent(t *testing.T) {
 	recent := tmpSess(t, tmp, "recent", 2, 0)
 	old := tmpSess(t, tmp, "old", 1, time.Hour)
 	_ = execSleepEnv(t, "TMPDIR="+filepath.Join(live, "scratchpad"))
+	knownScratchEnv(f, filepath.Join(live, "scratchpad"))
 	overLevel(f, 100, 1) // stays over the level whatever goes
 	f.clean(t, false)
 	for _, p := range []string{live, git, recent} {

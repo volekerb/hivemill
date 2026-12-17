@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -69,6 +70,51 @@ func TestCleanUnknownWorktreeEntries(t *testing.T) {
 	}
 }
 
+// Exercise the real /proc scanner on Linux and the same removal policy
+// with known fixture paths on platforms that cannot read environments.
+func knownScratchEnv(f *cleanFix, paths ...string) {
+	if runtime.GOOS != "linux" {
+		f.r.scratchEnv = func() ([]string, string) { return paths, "" }
+	}
+}
+
+func TestCleanTmpUnknownSessionEnv(t *testing.T) {
+	f := newCleanFix(t)
+	tmp := zzTmp(t, f, nil)
+	if runtime.GOOS == "linux" {
+		f.r.scratchEnv = func() ([]string, string) { return nil, scratchEnvUnknown }
+	}
+	live := tmpSess(t, tmp, "live", 1, 30*time.Hour)
+	execSleepEnv(t, "TMPDIR="+filepath.Join(live, "scratchpad"))
+	mid := tmpSess(t, tmp, "pressure", 1, 5*time.Hour)
+	large := tmpSess(t, tmp, "largest", 3, time.Hour)
+	scratch := filepath.Join(tmp, "hivemill-quiet")
+	build := filepath.Join(tmp, "go-build-old")
+	for _, path := range []string{scratch, build} {
+		zzWrite(t, filepath.Join(path, "f"), "x")
+		zzOld(t, 30*time.Hour, path)
+	}
+	overLevel(f, 100, 1)
+	for _, dry := range []bool{true, false} {
+		rep := f.clean(t, dry)
+		for _, path := range []string{live, mid, large, scratch} {
+			if !exists(path) || slices.Contains(removedPaths(rep, cleanTmp), path) {
+				t.Errorf("dry=%v: unverified scratch removed: %s", dry, path)
+			}
+		}
+		for _, path := range []string{live, mid, scratch, tmpSessionsDir(tmp)} {
+			if !slices.ContainsFunc(rep.Kept, func(x CleanItem) bool {
+				return x.Path == path && strings.Contains(x.Reason, scratchEnvUnknown)
+			}) {
+				t.Errorf("dry=%v: missing keep reason for %s: %+v", dry, path, rep.Kept)
+			}
+		}
+		if exists(build) != dry || !slices.Contains(removedPaths(rep, cleanTmp), build) || len(rep.TmpSessions) != 3 {
+			t.Errorf("dry=%v: build cleanup or session reporting affected", dry)
+		}
+	}
+}
+
 func TestCleanTmpSessionScratch(t *testing.T) {
 	f := newCleanFix(t)
 	tmp := zzTmp(t, f, nil)
@@ -89,8 +135,8 @@ func TestCleanTmpSessionScratch(t *testing.T) {
 	other := mk("someone-else", 30*time.Hour)
 	zzSleepIn(t, filepath.Join(busyHm, "scratchpad"))
 	// a session whose scratchpad is only in the environment of a running process
-	cmd := execSleepEnv(t, "TMPDIR="+filepath.Join(liveSess, "scratchpad"))
-	_ = cmd
+	execSleepEnv(t, "TMPDIR="+filepath.Join(liveSess, "scratchpad"))
+	knownScratchEnv(f, filepath.Join(liveSess, "scratchpad"))
 
 	rep := f.clean(t, false)
 	for _, p := range []string{oldHm, oldSess} {

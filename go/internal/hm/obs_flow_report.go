@@ -34,7 +34,7 @@ var holdEnds = map[string]bool{"run.approved": true, "pr.merged": true, "task.ca
 
 // holdReason is the hold text before its first colon, the part that names the kind of hold.
 func holdReason(why string) string {
-	head, _, _ := strings.Cut(why, ":")
+	head, _, _ := strings.Cut(baseHold(why), ":")
 	if head = strings.TrimSpace(head); head == "" {
 		return "(no reason)"
 	}

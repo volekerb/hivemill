@@ -279,6 +279,10 @@ func (r *Runner) keepBudgetPR(run *Run) (called bool) {
 		"The branch `%s`, the work and the review history stay. To continue here, raise the task's budget "+
 		"(`hivemill task budget %s USD`) and retry it (`hivemill task retry %s`); the retry marks this PR ready again.",
 		run.Task, spend, run.Branch, run.Task, run.Task)
+	if strings.HasPrefix(run.FailReason, totalStopPrefix) {
+		comment = fmt.Sprintf("HiveMill kept this PR as a draft. The combined coding and review budget stopped %s. "+
+			"The owner can check the session transcripts and %s before retrying.", run.Task, totalBudgetKey)
+	}
 	if rc, _, errs := r.Tools.GH(ScrubSecrets(comment), "pr", "comment", url, "--body-file", "-"); rc != 0 {
 		failed("comment on %s: %s", url, firstLine(errs))
 		return

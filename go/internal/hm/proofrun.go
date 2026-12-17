@@ -134,10 +134,18 @@ func (p *proofRunner) moved(from, to, why string) {
 	_ = p.r.Log.Emit("gate.proof_fallback", p.run, Event{Data: map[string]any{"machine": from, "to": machineLabel(to), "why": why}})
 }
 
+func (r *Runner) logProof(run *Run, x Rerun, machine string, rc int, began time.Time) {
+	p := x.Receipt
+	_ = r.Log.Emit("gate.proof_run", run, Event{Data: map[string]any{
+		"machine": machineLabel(machine), "criterion": x.ID, "exit": rc, "seconds": math.Round(time.Since(began).Seconds()*10) / 10,
+		"head": p.Head, "executor": p.Executor, "command_sha256": p.CommandSHA256, "expect": p.Expect, "log": x.Log,
+	}})
+}
+
 // sh runs one proof in dir and records where and how long (gate.proof_run). rc and text are those of Tools.Sh; limit
 // is the time limit of the run that counts. A proof the worker's limit cuts runs once more on the local core, which
 // allows longer; the worker stays in use for the next proof.
-func (p *proofRunner) sh(criterion int, dir string, argv []string) (rc int, text string, limit time.Duration) {
+func (p *proofRunner) sh(x Rerun, dir string, argv []string) (rc int, text string, limit time.Duration) {
 	p.start()
 	for {
 		began := time.Now()
@@ -146,8 +154,7 @@ func (p *proofRunner) sh(criterion int, dir string, argv []string) (rc int, text
 			p.fallback(p.at, fmt.Sprintf("the proof did not run there: exit %d: %s", got.rc, firstLine(got.text)))
 			continue
 		}
-		_ = p.r.Log.Emit("gate.proof_run", p.run, Event{Data: map[string]any{"machine": machineLabel(p.at), "criterion": criterion,
-			"exit": got.rc, "seconds": math.Round(time.Since(began).Seconds()*10) / 10}})
+		p.r.logProof(p.run, x, p.at, got.rc, began)
 		if !got.cut {
 			return got.rc, got.text, got.limit
 		}

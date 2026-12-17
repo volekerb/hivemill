@@ -13,21 +13,39 @@ import (
 
 // fakeHC is an hc that lists the given terminals and records every call.
 type fakeHC struct {
-	terms   []Terminal
-	calls   [][]string
-	screens map[string]string // hc read <name>; a name not in it reads as an empty screen
+	terms    []Terminal
+	calls    [][]string
+	screens  map[string]string // overrides for hc read <name>
+	starting string            // boss/planner are ready at launch, then revert to the test's liveness scenario
 }
 
 func (f *fakeHC) hc(args ...string) (int, string, string) {
 	f.calls = append(f.calls, args)
+	if isClaudeAuth(args) {
+		return 0, signedInClaude, ""
+	}
 	switch args[0] {
+	case "kill":
+		f.starting = ""
+	case "run":
+		if names := flagValues(args, "--name"); len(names) == 1 && (names[0] == PlannerName || names[0] == BossName) {
+			f.starting = names[0]
+		}
 	case "ls":
-		b, _ := json.Marshal(map[string]any{"terminals": f.terms})
+		terms := f.terms
+		if f.starting != "" {
+			terms = []Terminal{{Name: f.starting, State: "live", Agent: "claude-code", Status: "idle"}}
+			f.starting = ""
+		}
+		b, _ := json.Marshal(map[string]any{"terminals": terms})
 		return 0, string(b), ""
 	case "server":
 		return 0, `{"core":{"name":"core-a"}}`, ""
 	case "read":
-		return 0, f.screens[args[len(args)-1]], ""
+		if screen, ok := f.screens[args[len(args)-1]]; ok {
+			return 0, screen, ""
+		}
+		return 0, "Welcome to Claude Code", ""
 	}
 	return 0, "", ""
 }
@@ -77,7 +95,7 @@ func plannerRunner(t *testing.T, actor string) (*Runner, *SQLite, *fakeHC) {
 	}
 	f := &fakeHC{}
 	e := Env{Home: home, UserHome: t.TempDir(), Actor: actor}
-	_ = os.WriteFile(filepath.Join(e.UserHome, ".claude.json"), []byte("{}\n"), 0o600)
+	trustFixtureHome(t, e)
 	tools := Tools{
 		Git: func(string, ...string) (int, string, string) { return 1, "", "no" },
 		GH:  func(string, ...string) (int, string, string) { return 1, "", "no" },
@@ -328,7 +346,7 @@ func TestPlannerPassRestartsADeadPlannerThenAlerts(t *testing.T) {
 	_ = s.SetMeta("planner", "on")
 	_ = s.SetMeta("planner_sid", "11111111-2222-4333-8444-555555555555")
 	saveTranscript(t, r, "11111111-2222-4333-8444-555555555555")
-	f.terms = []Terminal{{Name: PlannerName, Agent: "claude-code", Status: "idle"}} // each launch comes up, never live
+	f.terms = []Terminal{{Name: PlannerName, Agent: "claude-code", Status: "idle"}} // each launch comes up, then disappears
 	t0 := time.Now()
 	for i := 0; i < 3; i++ {
 		r.PlannerPass(t0.Add(time.Duration(i) * time.Minute))

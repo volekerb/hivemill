@@ -460,6 +460,7 @@ func TestApproveTierHoldKeepsMergeAccounting(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.run.TierApproved = f.run.Head
+	f.run.TierApproval = &HeldApproval{Head: f.run.Head, Hold: "tier T3 is above " + MaxMechTier + "; the owner merges", At: nowISO(), By: "owner"}
 	f.r.Merge(f.run)
 	if f.run.State != Merged || len(f.merges) != 1 || !f.run.Unattended {
 		t.Fatalf("state %s, hold %s, merges %d, unattended %v", f.run.State, f.run.MergeHold, len(f.merges), f.run.Unattended)
@@ -472,6 +473,7 @@ func TestApproveTierHoldKeepsHardLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.run.TierApproved = f.run.Head
+	f.run.TierApproval = &HeldApproval{Head: f.run.Head, Hold: "tier T3 is above " + MaxMechTier + "; the owner merges", At: nowISO(), By: "owner"}
 	f.r.Merge(f.run)
 	if f.run.State != Held || len(f.merges) != 0 || !strings.HasPrefix(f.run.MergeHold, "T3 hard limits") {
 		t.Fatalf("state %s, hold %s, merges %d", f.run.State, f.run.MergeHold, len(f.merges))
