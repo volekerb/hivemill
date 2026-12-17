@@ -984,6 +984,11 @@ func TestDownloadExpansionPerCommand(t *testing.T) {
 		if v != downloadTooMany || len(raw) > 4 || !has(raw, "$(echo ~)/.config/git/a") {
 			t.Errorf("over the budget, a directory from a substitution: %v, %q", v, raw)
 		}
+		words = []string{"--output-dir", "a", "--output-dir", "b", "--output-dir", "$(echo ~)", "-o", "x", "-o", ".bashrc", "-O", "https://h/" + group(400, "b")}
+		raw, v = a.downloadTargets("curl", words, stdinChannel{})
+		if v != downloadTooMany || !has(raw, "$(echo ~)/.bashrc") {
+			t.Errorf("over the budget, a plain dot-name after a directory from a substitution: %v, %q", v, raw)
+		}
 	})
 
 	t.Run("per command", func(t *testing.T) {

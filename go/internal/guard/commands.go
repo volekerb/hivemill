@@ -2142,7 +2142,7 @@ func (a *Analyzer) downloadTargets(name string, args []string, stdin stdinChanne
 			}
 		}
 		for _, f := range outs {
-			if strings.ContainsAny(f, "$`") {
+			if strings.ContainsAny(f, "$`") || strings.HasPrefix(f, ".") || PersistCode(f) { // a name that may spell a protected one after a directory
 				keep = append(keep, f)
 			} else if !plain {
 				keep, plain = append(keep, f), true
