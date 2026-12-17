@@ -1,7 +1,9 @@
 package hm
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp/syntax"
 	"strings"
@@ -9,17 +11,54 @@ import (
 	"factory/go/internal/citools/risktier"
 )
 
-// Risk reports whether a task touches a sensitive path: a file it declares in scope (its FILES: line and scope
-// criterion, see DeclaredScope) or, once a diff exists, a file it changes, matched against sensitive_paths of
-// ci/tier_rules.json in the main checkout. Words in the task text never count, and neither does the tier (see
-// CoderRisk and JudgeRisk). Unreadable rules count as risky for the factory project.
-func Risk(home string, t *Task, changed []string) (bool, string) {
-	rules, err := risktier.LoadRules(filepath.Join(home, "ci", "tier_rules.json"))
+// modelRules reads only the coordinator's policy. A task checkout or a
+// project's tier overrides must not remove sensitive paths from model routing.
+func modelRules(home string) (risktier.Rules, bool, error) {
+	var rules risktier.Rules
+	ci := filepath.Join(home, "ci")
+	dir, err := os.Lstat(ci)
+	if err != nil && !os.IsNotExist(err) {
+		return rules, false, err
+	}
+	if err == nil && !dir.IsDir() {
+		return rules, false, fmt.Errorf("ci must be a directory")
+	}
+	path := filepath.Join(ci, "tier_rules.json")
+	fi, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		// The embedded asset is pinned to the build by TestAssetsMatchTheRepo.
+		// Decode it in memory so routing never writes or trusts a state file.
+		data, err := Asset("tier_rules.json")
+		if err == nil {
+			err = json.Unmarshal(data, &rules)
+		}
+		return rules, true, err
+	}
 	if err != nil {
-		if t.Project == "factory" {
+		return rules, false, err
+	}
+	if !fi.Mode().IsRegular() {
+		return rules, false, fmt.Errorf("ci/tier_rules.json must be a regular file")
+	}
+	rules, err = risktier.LoadRules(path)
+	return rules, false, err
+}
+
+// Risk matches declared scope and changed files against sensitive paths.
+// Unreadable policies and empty sensitivity lists require the risk model.
+func Risk(home string, t *Task, changed []string) (bool, string) {
+	rules, builtin, err := modelRules(home)
+	if err != nil || len(rules.SensitivePaths) == 0 {
+		return true, "tier rules unreadable"
+	}
+	for _, pattern := range rules.SensitivePaths {
+		if strings.TrimSpace(pattern) == "" {
 			return true, "tier rules unreadable"
 		}
-		return false, ""
+	}
+	source := ""
+	if builtin {
+		source = " (built-in ci/tier_rules.json)"
 	}
 	var hits []string
 	for _, f := range changed {
@@ -42,12 +81,15 @@ func Risk(home string, t *Task, changed []string) (bool, string) {
 		}
 	}
 	if len(hits) == 0 {
+		if source != "" {
+			return false, "no sensitive path" + source
+		}
 		return false, ""
 	}
 	if len(hits) > 3 {
 		hits = hits[:3]
 	}
-	return true, "sensitive path " + strings.Join(hits, ", ")
+	return true, "sensitive path " + strings.Join(hits, ", ") + source
 }
 
 // RiskTierAll is the risk_model_tier value under which tier T3 alone picks risk_model for the task session too (the
@@ -58,11 +100,9 @@ const RiskTierAll = "all"
 // or the diff. Tier T3 alone picks it only when risk_model_tier is "all"; otherwise a T3 task codes on model, and why
 // says "tier T3: judge only" so the run line shows that its judge still gets risk_model.
 func (r *Runner) CoderRisk(t *Task, changed []string) (bool, string) {
-	if risky, why := Risk(r.Env.Home, t, changed); risky {
-		return true, why
-	}
-	if t.Tier != "T3" {
-		return false, ""
+	risky, why := Risk(r.Env.Home, t, changed)
+	if risky || t.Tier != "T3" {
+		return risky, why
 	}
 	if strings.TrimSpace(r.Store.Cfg("risk_model_tier")) == RiskTierAll {
 		return true, "tier T3 (risk_model_tier all)"
@@ -73,17 +113,15 @@ func (r *Runner) CoderRisk(t *Task, changed []string) (bool, string) {
 // JudgeRisk decides whether a judge session runs on risk_model, and why: a sensitive path in the declared scope or in
 // the diff it judges, or tier T3, from the task or from the tier the gate computed for the diff (diffTier).
 func (r *Runner) JudgeRisk(t *Task, changed []string, diffTier string) (bool, string) {
-	if risky, why := Risk(r.Env.Home, t, changed); risky {
-		return true, why
-	}
-	if t.Tier == "T3" || diffTier == "T3" {
+	risky, why := Risk(r.Env.Home, t, changed)
+	if !risky && (t.Tier == "T3" || diffTier == "T3") {
 		return true, "tier T3"
 	}
-	return false, ""
+	return risky, why
 }
 
 // riskNote is the model reason a RUN or JUDGE line shows: ", risk: <why>" when risk_model was chosen, ", <why>" when a
-// reason did not choose it (a T3 task session under risk_model_tier judge), else nothing.
+// reason explains the default model, else nothing.
 func riskNote(risky bool, why string) string {
 	switch {
 	case risky:

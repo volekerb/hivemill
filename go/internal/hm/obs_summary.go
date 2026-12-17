@@ -228,6 +228,9 @@ func StuckLimits(s Store) map[string]time.Duration {
 
 // heldWhy is the reason and PR of the task's last run.held event.
 func heldWhy(t *ObsTask) (why, pr string) {
+	if x := t.live; x != nil && heldForOwner(x) && (x.MergeHold != "" || x.FailReason != "") {
+		return or(x.MergeHold, x.FailReason), t.PR
+	}
 	for _, e := range t.Events {
 		if e.Event == "run.held" {
 			why, _ = e.Data["why"].(string)

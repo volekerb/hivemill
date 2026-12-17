@@ -20,14 +20,14 @@ import (
 var sessionIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
 
 // syncActiveTranscripts copies the transcripts of a running clone-mode run, so the spend caps see its cost.
-func (r *Runner) syncActiveTranscripts(run *Run) {
+func (r *Runner) syncActiveTranscripts(run *Run) error {
 	if !run.cloned() {
-		return
+		return nil
 	}
 	sess, err := r.Store.Sessions(run.Task)
 	if err != nil {
 		r.printf("%s: transcripts: %v\n", run.Task, err)
-		return
+		return err
 	}
 	var ids []string
 	for _, s := range sess {
@@ -35,14 +35,14 @@ func (r *Runner) syncActiveTranscripts(run *Run) {
 			ids = append(ids, s.SID)
 		}
 	}
-	r.syncTranscripts(run, ids)
+	return r.syncTranscripts(run, ids)
 }
 
 // syncTranscripts copies the run's transcripts that grew since the last copy. An unreachable machine leaves the copy as
 // it was: the next pass reads it again.
-func (r *Runner) syncTranscripts(run *Run, ids []string) {
+func (r *Runner) syncTranscripts(run *Run, ids []string) error {
 	if !run.cloned() {
-		return
+		return nil
 	}
 	var want []string
 	for _, id := range ids {
@@ -51,7 +51,7 @@ func (r *Runner) syncTranscripts(run *Run, ids []string) {
 		}
 	}
 	if len(want) == 0 {
-		return
+		return nil
 	}
 	root := filepath.Join(r.Env.UserHome, ".claude", "projects")
 	const cd = `cd "$HOME/.claude/projects" 2>/dev/null || exit 0; `
@@ -61,7 +61,7 @@ for p in */"$s".jsonl */"$s"/subagents/*.jsonl */"$s"/subagents/workflows/*/*.js
 done; done; true`)
 	if err != nil {
 		r.printf("%s: transcripts: %v\n", run.Task, err)
-		return
+		return err
 	}
 	var grown []string
 	for _, line := range strings.Split(out, "\n") {
@@ -75,7 +75,7 @@ done; done; true`)
 		}
 	}
 	if len(grown) == 0 {
-		return
+		return nil
 	}
 	// tar exits 1 when a file grew while it was read, which a running session does: the archive is still usable.
 	rc, archive, errs := r.rsh(run.Machine, "./"+strings.Join(grown, "\n./")+"\n", 5*time.Minute, cd+"COPYFILE_DISABLE=1 exec tar -cf - -T -")
@@ -87,6 +87,7 @@ done; done; true`)
 	if err != nil {
 		r.printf("%s: transcripts: %v\n", run.Task, err)
 	}
+	return err
 }
 
 // transcriptOf: name is a transcript of one of the sessions, at a path under the projects directory.

@@ -3,6 +3,7 @@ package hm
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -65,12 +66,26 @@ type fakeWorker struct {
 func placementRunner(t *testing.T, workers map[string]fakeWorker) (*Runner, *SQLite, *[]string) {
 	r, s := testRunner(t, "")
 	var calls []string
+	var pane string
+	r.Tools.HCCheck = nil // this fake also serves session preflights
 	r.Tools.HC = func(args ...string) (int, string, string) {
 		calls = append(calls, strings.Join(args, " "))
+		if isClaudeAuth(args) {
+			return 0, signedInClaude, ""
+		}
 		switch {
+		case args[0] == "run":
+			pane = flagValues(args, "--name")[0]
+		case args[0] == "kill":
+			pane = ""
+		case args[0] == "read":
+			return 0, "Welcome to Claude Code", ""
 		case args[0] == "server":
 			return 0, `{"core": {"name": "coord-core"}}`, ""
 		case args[0] == "ls":
+			if pane != "" {
+				return 0, fmt.Sprintf(`{"machines": [{"name": "w1", "state": "connected"}, {"name": "w-down", "state": "disconnected"}], "terminals":[{"name":%q,"state":"live","agent":"claude-code","status":"idle"}]}`, pane), ""
+			}
 			return 0, `{"machines": [{"name": "w1", "state": "connected"}, {"name": "w-down", "state": "disconnected"}], "terminals": []}`, ""
 		case args[0] == "exec" && args[1] == "--on":
 			w, ok := workers[args[2]]
@@ -224,11 +239,11 @@ func TestPlacementLocalFloorOnlyWhenLocal(t *testing.T) {
 }
 
 func setupRoles(t *testing.T, r *Runner) {
+	trustFixtureHome(t, r.Env)
 	_ = os.MkdirAll(filepath.Join(r.Env.Home, "roles", "hivemill"), 0o755)
 	for _, f := range []string{"task.json.in", "task.md", "task-judge.json.in", "task-judge.md"} {
 		_ = os.WriteFile(filepath.Join(r.Env.Home, "roles", "hivemill", f), []byte(`{}`), 0o644)
 	}
-	_ = os.WriteFile(filepath.Join(r.Env.UserHome, ".claude.json"), []byte(`{}`), 0o600)
 }
 
 func TestPlacedSessionEventsAndStatus(t *testing.T) {
@@ -345,5 +360,103 @@ func TestPickMachineSkipsFailedCredentialCheck(t *testing.T) {
 	_ = s.SetMeta(credentialCheckKey("coord-core"), string(b))
 	if pl := r.PickMachine(); pl.Machine != "" || len(pl.Skipped) != 0 {
 		t.Fatalf("local: %+v", pl)
+	}
+}
+
+func TestClaudeAuthPlacement(t *testing.T) {
+	r, s, m, hc := cloneRunner(t)
+	newFakePRs(r)
+	const id = "T-0001"
+	if err := r.saveRetry(id, retryMark{N: 1, Note: "continue here", Of: "initial"}); err != nil {
+		t.Fatal(err)
+	}
+	before := r.retryMark(id)
+	base := r.Tools.HC
+	checks := 0
+	r.Tools.HC = func(args ...string) (int, string, string) {
+		if isClaudeAuth(args) {
+			checks++
+			if strings.Contains(strings.Join(args, " "), "--on w1 ") {
+				if !strings.Contains(args[len(args)-1], "HOME="+m.home) {
+					t.Fatal("probe used the coordinator home on the clone")
+				}
+				return 1, `{"loggedIn":false,"email":"discard-me"}`, ""
+			}
+		}
+		return base(args...)
+	}
+	if err := r.Start(id); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "auth_required") {
+		t.Fatalf("refusal: %v", err)
+	}
+	task, err := s.Task(id)
+	if err != nil || task.Status != "todo" || r.retryMark(id) != before || checks != 1 || runLine(*hc, "run --bg") || runLine(*hc, "send ") {
+		t.Fatalf("unexpected start or changed retry state: task=%+v err=%v checks=%d", task, err, checks)
+	}
+	if got, err := s.Run(id); err != nil || got != nil {
+		t.Fatalf("registered unstarted run: %v %v", got, err)
+	}
+	if raw := s.Meta(claudeAuthKey("w1")); !strings.Contains(raw, "auth_required") || strings.Contains(raw, "discard-me") {
+		t.Fatal("missing or unredacted login failure")
+	}
+	// A new runner with the same database must skip the worker, even with no GitHub policy.
+	restarted := &Runner{Store: s, Env: r.Env, Tools: r.Tools, SSH: r.SSH, Out: r.Out, Log: r.Log, ReadyWait: r.ReadyWait, Poll: r.Poll}
+	if err := restarted.Start(id); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Run(id)
+	if err != nil || got == nil || got.Machine != "" || checks != 2 || !runLine(*hc, "run --bg", "--on coord-core") || !runLine(*hc, "send ", "continue here") {
+		t.Fatalf("fallback: got=%v err=%v checks=%d", got, err, checks)
+	}
+}
+
+func TestClaudeAuthNoEligibleFallback(t *testing.T) {
+	r, s, _, hc := cloneRunner(t)
+	if err := s.SetCfg("session_machines", "local,coord-core"); err != nil {
+		t.Fatal(err)
+	}
+	base := r.Tools.HC
+	probes := 0
+	r.Tools.HC = func(args ...string) (int, string, string) {
+		if isClaudeAuth(args) {
+			probes++
+			return 1, `{"loggedIn":false}`, ""
+		}
+		return base(args...)
+	}
+	for i := 0; i < 2; i++ {
+		if err := r.Start("T-0001"); !errors.Is(err, ErrRefused) {
+			t.Fatalf("local try %d: %v", i, err)
+		}
+	}
+	if pl := r.PickMachine(); len(pl.Skipped) != 2 {
+		t.Fatalf("local names incorrectly eligible: %+v", pl)
+	}
+	if err := s.SetCfg("session_machines", "w1"); err != nil {
+		t.Fatal(err)
+	}
+	// Selecting a healthy worker cannot make a rejected local core usable after clone failure.
+	ssh := r.SSH
+	r.SSH = func(m, in string, d time.Duration, cmd string) (int, string, string) {
+		if strings.Contains(cmd, "git clone") {
+			return 1, "", "checkout unavailable"
+		}
+		return ssh(m, in, d, cmd)
+	}
+	if err := r.Start("T-0001"); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "local") {
+		t.Fatalf("clone fallback: %v", err)
+	}
+	if err := s.SetCfg("usage_max_age_s", "1"); err != nil {
+		t.Fatal(err)
+	}
+	usage := fmt.Sprintf(`{"five_hour_pct":"1","seven_day_pct":"1","updated_at":%d}`, time.Now().Add(-time.Hour).Unix())
+	if err := writeFile(filepath.Join(r.Env.UserHome, ".claude", "usage-limits.json"), usage, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Start("T-0001"); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "local") {
+		t.Fatalf("usage probe: %v", err)
+	}
+	alert, err := os.ReadFile(r.Env.AlertLog())
+	if err != nil || strings.Count(string(alert), "hivemill-claude-auth") != 1 || probes != 1 || runLine(*hc, "run --bg") || runLine(*hc, "send ") {
+		t.Fatalf("alerts %q, err=%v probes=%d", alert, err, probes)
 	}
 }

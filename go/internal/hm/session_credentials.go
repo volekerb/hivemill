@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
+	"factory/go/internal/shlex"
 	"factory/go/internal/workercred"
 )
 
@@ -63,6 +65,97 @@ func (r *Runner) failedCredentialCheck(machine string) string {
 		return ""
 	}
 	return f.Line
+}
+
+// Keep provider and GitHub failures independent. A good repository token
+// cannot clear the login cooldown, including on the local core.
+func claudeAuthKey(machine string) string { return "claude_auth:" + machine }
+
+func (r *Runner) failedClaudeAuth(machine string) string {
+	var f credentialFailure
+	if json.Unmarshal([]byte(r.Store.Meta(claudeAuthKey(machine))), &f) != nil || time.Since(f.At) >= credentialCheckSkip {
+		return ""
+	}
+	return fmt.Sprintf("%s: Claude login unavailable (%s)", machineLabel(machine), f.Line)
+}
+
+// classifyClaudeAuth never returns a value supplied by the CLI. Its output
+// can contain email addresses, account identifiers and other private data.
+func classifyClaudeAuth(rc int, out, method string) string {
+	var auth struct {
+		LoggedIn   *bool  `json:"loggedIn"`
+		AuthMethod string `json:"authMethod"`
+	}
+	if json.Unmarshal([]byte(out), &auth) != nil || auth.LoggedIn == nil {
+		return "unknown"
+	}
+	if rc == 1 && !*auth.LoggedIn {
+		return "auth_required"
+	}
+	if rc != 0 || !*auth.LoggedIn || auth.AuthMethod == "" {
+		return "unknown"
+	}
+	if auth.AuthMethod != method {
+		return "wrong_auth_method"
+	}
+	return ""
+}
+
+// A caller that supplies a single Herdr implementation uses it for both.
+// An unavailable tool fails closed, just like a missing Claude executable.
+func (t Tools) sessionCheck(args ...string) (int, string, string) {
+	if t.HCCheck != nil {
+		return t.HCCheck(args...)
+	}
+	if t.HC == nil {
+		return 127, "", ""
+	}
+	return t.HC(args...)
+}
+
+func (r *Runner) checkClaudeAuth(l Launch, on string, argv []string) error {
+	if why := r.failedClaudeAuth(l.Machine); why != "" {
+		return &credentialCheckError{l.Machine, why}
+	}
+	method, err := r.Store.CfgErr("claude_auth_method")
+	if err != nil || strings.TrimSpace(method) == "" {
+		return fmt.Errorf("Claude authentication method unavailable")
+	}
+	// In particular on macOS, the SSH user's login can differ from Herdr's.
+	// Use the very same env -i and optional credential wrapper as hc run.
+	rc, out := 127, ""
+	if validMachine(on) {
+		rc, out, _ = r.Tools.sessionCheck("exec", "--on", on, "--timeout", "15", "sh", "-c", "cd "+shlex.Quote(l.Cwd)+" || exit "+strconv.Itoa(noCwd)+"; exec "+quoteAll(argv)+" auth status")
+	}
+	if rc == noCwd {
+		return fmt.Errorf("cannot enter %s on %s: session not started", l.Cwd, machineLabel(l.Machine))
+	}
+	key, ref := claudeAuthKey(l.Machine), machineLabel(l.Machine)
+	raw := r.Store.Meta(key)
+	const kind = "hivemill-claude-auth"
+	why := classifyClaudeAuth(rc, out, method)
+	if why == "" {
+		if raw != "" {
+			if err := r.Store.CloseAlert(kind, ref); err != nil {
+				r.printf("close Claude login alert: %v\n", err)
+			}
+			return r.Store.SetMeta(key, "")
+		}
+		return nil
+	}
+	b, _ := json.Marshal(credentialFailure{At: time.Now(), Line: why})
+	if err := r.Store.SetMeta(key, string(b)); err != nil {
+		return fmt.Errorf("cannot save Claude login failure: %w", err)
+	}
+	var last credentialFailure
+	if json.Unmarshal([]byte(raw), &last) != nil || last.Line != why {
+		msg := fmt.Sprintf("%s: Claude login unavailable (%s). Check claude auth status in Herdr and sign in if needed.", ref, why)
+		if err := r.Store.AlertFeed(kind, ref, msg); err != nil {
+			r.printf("open Claude login alert: %v\n", err)
+		}
+		r.ownerAlert(kind, msg)
+	}
+	return &credentialCheckError{l.Machine, "Claude login unavailable (" + why + ")"}
 }
 
 // requeueUnchecked ends a run whose session did not start only because a placed machine failed the session-check: like
