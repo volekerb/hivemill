@@ -109,6 +109,7 @@ func TestStdinScanEnclosingGroup(t *testing.T) {
 			"{ function f { :; }; python3; } <<'E'\n" + body + "\nE",
 			"(python3)<<'E'\n" + body + "\nE",
 			"(python3)<<<\"" + body + "\"",
+			"{ uv run python3; } <<< \"" + body + "\"",
 		}
 	}
 	for _, role := range []string{"qa", "researcher"} {
@@ -123,6 +124,7 @@ func TestStdinScanEnclosingGroup(t *testing.T) {
 			"{ python3; } < <(echo 'print(1)')",
 			"while read x; do python3; done < <(echo 'print(1)')",
 			"(python3)< <(echo 'print(1)')",
+			"uv run python3 < <(echo 'print(1)')",
 		} {
 			if err := Check(cmd, "", role, false); err == nil {
 				t.Errorf("%s %q: allowed, want process substitution stdin block", role, cmd)

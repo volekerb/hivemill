@@ -537,6 +537,7 @@ func (a *Analyzer) script(text string, depth int) error {
 		chin := &stdinChannel{piped: c.piped, hs: stdinHS, pipe: pipeSrc, proc: procIn[n]}
 		if g := groups[n]; g != nil { // T-2493: the stdin of an enclosing group is scanned too
 			chin.hs = append(chin.hs, g.texts...)
+			chin.group = g.texts
 			chin.proc = chin.proc || g.proc
 		}
 		if err := a.soft(a.cmd(c.words, depth, c.piped, false, c.hs, nil, chin)); err != nil {

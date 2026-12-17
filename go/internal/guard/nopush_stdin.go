@@ -17,6 +17,7 @@ type stdinChannel struct {
 	hs    []string
 	pipe  string
 	proc  bool
+	group []string // T-2493: the part of hs inherited from enclosing groups (uvCheck forwards only this part)
 }
 
 // groupIn is the stdin a command inherits from the command groups around it (T-2493): the heredoc, here-string and
