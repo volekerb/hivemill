@@ -169,11 +169,18 @@ func TestArchiveLauncherAndSiblingTools(t *testing.T) {
 		"python3 -m runpy zipfile.__main__ -e a.zip "+git, "python3 -Im runpy tarfile --extract a.tar "+git,
 		"python3 -m runpy runpy zipfile -e a.zip "+git, "python3 -m runpy zipfile -e a.zip",
 		"gcc-ar @opts", "llvm-ar @opts", "gcc-ar x @opts a.a", "llvm-ar-17 @opts", "gcc-ar-12 @opts",
-		"gcc-ar x --output="+git+" a.a", "llvm-ar x --output="+git+" a.a", "gcc-ar x a.a")
-	a.expect(t, noPushRolesList, a.repo, 2, "llvm-ar x a.a")
+		"gcc-ar x --output="+git+" a.a", "llvm-ar x --output="+git+" a.a", "gcc-ar x a.a",
+		"python3 -m cProfile -m zipfile -e a.zip "+git, "python3 -m pdb -m tarfile -e a.tar "+git,
+		"python3 -m profile -o p.out -m zipfile -e a.zip "+git, "python3 -m trace -c --module zipfile -e a.zip "+git,
+		"python3 -m runpy cProfile -m zipfile -e a.zip "+git)
+	a.expect(t, noPushRolesList, a.repo, 2, "llvm-ar x a.a", "llvm-ar -X 32 x a.a", "llvm-ar --format gnu x a.a",
+		"llvm-ar --rsp-quoting posix x a.a", "gcc-ar v -x a.a", "ar v -x a.a", "x86_64-linux-gnu-ar x a.a",
+		"x86_64-linux-gnu-gcc-ar-12 x a.a", "aarch64-linux-gnu-ar x a.a")
 	a.expect(t, noPushRolesList, s, 0,
 		"python3 -m runpy json.tool", "python3 -m runpy zipfile -l a.zip", "python3 -m runpy zipfile -e a.zip "+o,
 		"python3 -m runpy tarfile -e a.tar "+o, "gcc-ar t a.a", "llvm-ar t a.a", "gcc-ar x --output="+o+" a.a",
-		"llvm-ar x --output="+o+" a.a", "gcc-ar rcs lib.a x.o")
+		"llvm-ar x --output="+o+" a.a", "gcc-ar rcs lib.a x.o", "python3 -m cProfile -m zipfile -l a.zip",
+		"python3 -m cProfile -m zipfile -e a.zip "+o, "python3 -m cProfile x.py", "llvm-ar --format gnu rcs lib.a x.o",
+		"x86_64-linux-gnu-ar t a.a")
 	a.expect(t, noPushRolesList, o, 0, "llvm-ar x a.a")
 }

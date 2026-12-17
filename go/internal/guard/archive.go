@@ -82,33 +82,28 @@ func isArchivePyModule(mod string) bool {
 	return mod == "zipfile" || mod == "tarfile" || mod == "zipfile.__main__" || mod == "tarfile.__main__"
 }
 
-// isArName is ar and its sibling front ends (T-0953 item 2): ar, gcc-ar, llvm-ar, each with an optional version suffix
-// (gcc-ar-12, llvm-ar-17).
+// isArName is ar and its sibling front ends (T-0953 item 2): ar, gcc-ar and llvm-ar, gcc-ar and llvm-ar with an optional
+// version suffix (gcc-ar-12, llvm-ar-17), each also behind a target prefix (x86_64-linux-gnu-ar, x86_64-linux-gnu-gcc-ar-12).
 func isArName(s string) bool {
-	for _, base := range []string{"gcc-ar", "llvm-ar", "ar"} {
-		rest, ok := strings.CutPrefix(s, base)
-		if !ok {
-			continue
-		}
-		if rest == "" {
-			return true
-		}
-		if base == "ar" { // plain ar takes no version suffix
-			return false
-		}
-		v, ok := strings.CutPrefix(rest, "-")
-		if !ok || v == "" {
-			return false
-		}
+	s = strings.TrimSuffix(s, "\n")
+	if i := strings.LastIndexByte(s, '-'); i > 0 {
+		v := s[i+1:]
+		allVer := v != ""
 		for _, r := range v {
 			if r != '.' && !isDecimal(r) {
-				return false
+				allVer = false
 			}
 		}
-		return true
+		if allVer && (strings.HasSuffix(s[:i], "gcc-ar") || strings.HasSuffix(s[:i], "llvm-ar")) {
+			s = s[:i]
+		}
 	}
-	return false
+	return s == "ar" || strings.HasSuffix(s, "-ar")
 }
+
+// pyLauncherModules run another module given later on their command line (T-1041): `-m cProfile -m zipfile ...`,
+// `-m pdb -m zipfile ...`, `-m trace --module zipfile ...`. runpy takes the module as its first argument.
+var pyLauncherModules = set("cProfile", "profile", "pdb", "trace")
 
 // isPythonName is re.match(r"^python[\d.]*$", s).
 func isPythonName(s string) bool {
@@ -274,9 +269,24 @@ func (a *Analyzer) archiveExtract(name string, rest []string) (bool, error) {
 			return false, blockf("`" + name + " -c` code that extracts an archive cannot be bounded (it may write .git/config or hooks): " +
 				why + "; use unzip -d or tar -C")
 		}
-		for modSet && mod == "runpy" && k < len(args) { // T-1041: `-m runpy <module>` runs <module> as -m would
-			mod = args[k]
-			k++
+	launcher: // T-1041: a module launcher runs the module it names as -m would
+		for modSet && k < len(args) {
+			switch {
+			case mod == "runpy":
+				mod = args[k]
+				k++
+				continue
+			case in(pyLauncherModules, mod):
+				flagged := false
+				for j := k; j < len(args); j++ {
+					if flagged && (isArchivePyModule(args[j]) || args[j] == "runpy" || in(pyLauncherModules, args[j])) {
+						mod, k = args[j], j+1
+						continue launcher
+					}
+					flagged = flagged || args[j] == "-m" || args[j] == "--module"
+				}
+			}
+			break
 		}
 		if modSet && isArchivePyModule(mod) {
 			for j := k; j < len(args); j++ {
@@ -300,6 +310,11 @@ func (a *Analyzer) archiveExtract(name string, rest []string) (bool, error) {
 			x := args[k]
 			k++
 			switch {
+			case x == "-X" || x == "--format" || x == "--rsp-quoting": // llvm-ar: the value is the next argument
+				if k < len(args) {
+					ops = append(ops, args[k]) // still scanned for x, so the value never hides an operation word
+				}
+				k++
 			case x == "--plugin" || x == "--target" || x == "--output":
 				if x == "--output" && k < len(args) {
 					outs = append(outs, args[k])
@@ -313,6 +328,8 @@ func (a *Analyzer) archiveExtract(name string, rest []string) (bool, error) {
 			case !opseen: // -x, -xv, -X32_64: any cluster naming x counts; the first non-option argument is the operation
 				ops = append(ops, x)
 				opseen = !strings.HasPrefix(x, "-")
+			case strings.HasPrefix(x, "-"): // a later cluster still adds to the operation (`v -x`: getopt permutes, llvm-ar appends)
+				ops = append(ops, x)
 			}
 		}
 		if anyOf(ops, func(o string) bool { return strings.Contains(o, "x") }) {
