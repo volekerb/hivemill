@@ -1310,11 +1310,11 @@ func (r *Runner) gated(run *Run) {
 				r.ciRed(run, rows)
 			}
 		case "green":
-			run.CINote = "" // a red or conflict note from a held judge start no longer holds
-			if conflict {
+			if conflict { // evalJudgeConflict replaces any red note and dedups on it
 				r.evalJudgeConflict(run, "green")
 				return
 			}
+			run.CINote = "" // a red or conflict note from a held judge start no longer holds
 			r.startJudge(run)
 		case "pending":
 			// a conflicting head may never get its PR checks: past ci_timeout_s the judge reads it as it stands
