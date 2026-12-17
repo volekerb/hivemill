@@ -34,8 +34,9 @@ func ghPositionals(a []string) []string {
 
 // ghReading is the positional reading of a gh command that the public-text and frozen-repo rule checks (T-2497, F1
 // of T-1161): a global flag before the verb may take a value, so a positional right after a flag token is read both
-// as that value and as the verb. The first reading that is a write (or gh api) wins; with none, the plain reading.
-// Every reading is a suffix of the plain one, so this only adds refusals.
+// as that value and as the verb. The first reading that is a pr/issue/release/... write wins, then the first gh api
+// reading (a flag value spelled api cannot hide a write verb behind a bodiless api read); with none, the plain
+// reading. Every reading is a suffix of the plain one, so this only adds refusals.
 func ghReading(a []string) []string {
 	pos := ghPositionals(a)
 	var afterFlag []bool
@@ -45,12 +46,14 @@ func ghReading(a []string) []string {
 		}
 		afterFlag = append(afterFlag, k > 0 && len(a[k-1]) > 1 && strings.HasPrefix(a[k-1], "-") && !strings.Contains(a[k-1], "="))
 	}
-	for k := range pos {
-		if ghWriteReading(pos[k:]) {
-			return pos[k:]
-		}
-		if !afterFlag[k] {
-			break // not a flag value: this positional is the verb
+	for _, apiToo := range []bool{false, true} {
+		for k := range pos {
+			if (apiToo || pos[k] != "api") && ghWriteReading(pos[k:]) {
+				return pos[k:]
+			}
+			if !afterFlag[k] {
+				break // not a flag value: this positional is the verb
+			}
 		}
 	}
 	return pos

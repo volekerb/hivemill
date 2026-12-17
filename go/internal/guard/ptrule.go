@@ -874,7 +874,7 @@ func (pt *publicText) gh(a []string) error {
 // ghAPI is PublicText.gh_api.
 func (pt *publicText) ghAPI(a []string, repo string) error {
 	method, endpoint := "", ""
-	haveEndpoint := false
+	haveEndpoint, seenAPI := false, false
 	var texts, files []string
 	for j := 0; j < len(a); j++ {
 		x := a[j]
@@ -910,7 +910,9 @@ func (pt *publicText) ghAPI(a []string, repo string) error {
 			files = append(files, x[len("--input="):])
 		case in(set("-H", "--header", "-q", "--jq", "-t", "--template", "--hostname", "--cache", "-R", "--repo"), x) && j+1 < len(a):
 			j++
-		case !strings.HasPrefix(x, "-") && x != "api" && !haveEndpoint:
+		case x == "api" && !seenAPI:
+			seenAPI = true // the endpoint follows the verb, never a global flag value before it (T-2497)
+		case !strings.HasPrefix(x, "-") && x != "api" && seenAPI && !haveEndpoint:
 			endpoint, haveEndpoint = x, true
 		}
 	}

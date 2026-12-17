@@ -49,6 +49,8 @@ func TestFrozenRepoGhGlobalFlags(t *testing.T) {
 		"gh -R acme/old --hostname h pr merge 1",
 		"gh --color never -R acme/old --hostname h issue comment 1 --body x",
 		"gh --hostname h api repos/acme/old/issues -f title=x",
+		"gh --color never api repos/acme/old/issues -f title=x",
+		"gh --hostname api -R acme/old pr create --title x",
 	} {
 		if err := Check(c, cwd, "coder", false); !isPublicBlock(err) || !strings.Contains(err.Error(), "frozen") {
 			t.Errorf("%q: %v, want the frozen-repo refusal", c, err)
@@ -61,6 +63,7 @@ func TestFrozenRepoGhGlobalFlags(t *testing.T) {
 		"gh --hostname h --repo=acme/new issue comment 1 --body x",
 		"gh -R acme/new --hostname h pr merge 1",
 		"gh --hostname h api repos/acme/old/issues",
+		"gh --color never api repos/acme/new/issues -f title=x",
 	} {
 		if err := Check(c, cwd, "coder", false); err != nil {
 			t.Errorf("%q: %v, want allow", c, err)
