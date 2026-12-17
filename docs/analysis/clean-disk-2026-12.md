@@ -9,7 +9,7 @@ What the code on main does:
 - **The daemon clean runs on any runner whose daemon runs.** `keepClean` (started beside the pass loop) calls `Clean` whenever `CleanDue` says `clean_every_min` has passed since the last clean. The default is 60 minutes; `0` or `off` switches it off, and the value is limited to 1 to 1440 in the console.
 - **A runner that has its own factory cleans itself.** `Clean` always cleans the local machine. It reaches other machines only through `session_machines` (`otherMachines`), which leaves out this machine, the core and the local entry. A macOS runner with its own factory is therefore cleaned by its own daemon. Another factory cleans it only if it is listed in that factory's `session_machines`.
 - **macOS has extra categories.** `cleanHere` adds Xcode DerivedData, simulator clones and Maestro output only when the runtime is darwin, and early reclaim (`earlyReclaim`) runs the Xcode step first on darwin.
-- **What a clean skips, and why.** It keeps a task worktree with an active or held run, a reserved task, anything a live process uses (a process working directory or open path), anything written in the last 30 minutes, and anything it cannot read; each kept item is reported with its reason. Go build caches are not trimmed while a gate is running on the machine, except the age cap `go_cache_max_gb`, which also runs during CI. A disk below `disk_trim_pct` (default 80) gets only the ordinary age rules.
+- **What a clean skips, and why.** It keeps a task worktree with an active or held run, a reserved task, anything a live process uses (a process working directory or open path), anything written in the last 30 minutes (the constants `earlyRecent` and `tmpSizeRecent`, not config keys), and anything it cannot read; each kept item is reported with its reason. Go build caches are not trimmed while a gate is running on the machine, except the age cap `go_cache_max_gb`, which also runs during CI. A disk below `disk_trim_pct` (default 80) gets only the ordinary age rules.
 
 Which merged task fixed each cause:
 
@@ -33,10 +33,10 @@ Measured with `df -P` on 2026-12-17 (UTC), on **this runner only** (Linux runner
 
 | Filesystem | Used | Mounted as |
 | --- | --- | --- |
-| home | 45% | root filesystem |
+| home | 45% (about 88 of 206 GB used) | root filesystem; home lives on it |
 | temp | 6% | its own tmpfs |
 
-Disk warning threshold on main: `diskWarnPct` is 85 (used percent), and pressure also starts when free space is below `clean_pressure_free_gb` (60 GB, default). Both measured filesystems are well under the 85% warning. Early reclaim starts at `disk_trim_pct` (80), and the home filesystem is also under that.
+Disk warning threshold on main: `diskWarnPct` is 85 (used percent), and pressure also starts when free space is below `clean_pressure_free_gb` (60 GB, default) or used space reaches `clean_pressure_pct` (85, default). Home has about 110 GB free of 206 GB, so neither trigger is met. Both measured filesystems are well under the 85% warning. Early reclaim starts at `disk_trim_pct` (80), and the home filesystem is also under that.
 
 ## Open
 
