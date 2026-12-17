@@ -411,6 +411,16 @@ func (r *Runner) approveByCommand(run *Run, head, verdict, ref, answer, by, via,
 			return err
 		}
 		r.approveHeld(run, head)
+		if run.State != Held && verdict == "pass" {
+			// the record says who gave the command, as the record of a command without a question does (renews). Only
+			// the record of this command's own question: one approveHeld took from an earlier answer of the ref keeps the
+			// answerer it has, so a command never lends its rank to another answer
+			for _, ha := range []*HeldApproval{run.TierApproval, run.HeldApproval} {
+				if ha != nil && ha.Ask == a.ID {
+					ha.By = by
+				}
+			}
+		}
 		if run.State == Held { // an unused approval must not merge on a later pass: retire it and ask again
 			if _, err := s.db.Exec(`UPDATE hm_asks SET ref='superseded:' || id || ':' || ref WHERE id=? AND ref NOT LIKE 'superseded:%'`, a.ID); err != nil {
 				return err

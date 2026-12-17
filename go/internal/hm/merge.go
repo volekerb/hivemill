@@ -902,9 +902,17 @@ func holdKind(hold string) string {
 		return "tier"
 	case strings.HasPrefix(hold, limitHoldPrefix):
 		return "limits"
+	case strings.HasPrefix(hold, commandHoldPrefix):
+		return "command"
 	}
 	return judgeKind
 }
+
+// commandHoldPrefix starts the hold of a passing run whose merge command approval a later answer took back
+// (holdOverruled): only the runner writes it, and an approving answer to its question releases the run (approveHeld).
+// It differs from the "the merge was approved by command, " an older build put on every overruled refresh-limit hold,
+// so a hold that build wrote keeps the kind and the rules it had.
+const commandHoldPrefix = "the merge command was taken back, "
 
 // findOverrule looks for an answer that takes back one of the approvals: to another question of the task, answered at
 // the time of the newest approval that renews it or later, by someone who may approve the hold, and not approving it.
@@ -1160,13 +1168,17 @@ func (r *Runner) holdOverruled(run *Run, head string, o *overrule) {
 		return
 	}
 	hold := baseHold(o.approval.Hold) + o.note()
-	if strings.HasPrefix(hold, refreshLimitHold) { // checkHeld releases such a hold of an older build by itself
-		hold = "the merge was approved by command, " + hold
-	}
 	// the pass of an approved judge HOLD came from the approval alone: the head is not passed any more. A tier or limit
 	// hold keeps the verdict it was held with, which approveHeld needs to take a new approval of it, and so does a merge
 	// command without a question, which only a head the judge passed can have.
 	v, judged, err := r.Store.LaneVerdict(run.Task, head)
+	switch {
+	case strings.HasPrefix(hold, commandHoldPrefix):
+	case err == nil && v == "pass" && o.approval.kind() == "command": // approveHeld takes a new approval of it
+		hold = commandHoldPrefix + hold
+	case strings.HasPrefix(hold, refreshLimitHold): // checkHeld releases such a hold of an older build by itself
+		hold = "the merge was approved by command, " + hold
+	}
 	if err == nil && v == "pass" && !o.marked && o.approval.kind() == judgeKind {
 		err = r.Store.Verdict(run.Task, run.PRURL, head, "fail", overruledBy+strings.TrimPrefix(o.note(), "; held again: "), "hivemill")
 	}
@@ -1433,7 +1445,9 @@ func (r *Runner) approveHeld(run *Run, head string) {
 	v, _, err := r.Store.LaneVerdict(run.Task, head)
 	tierHold := v == "pass" && tierHoldReason(run.MergeHold)
 	limitHold := v == "pass" && limitHeld(run)
-	if err != nil || (v != "fail" && !tierHold && !limitHold) {
+	// and so does a passing verdict held again because a later answer took back its merge command (holdOverruled)
+	commandHold := v == "pass" && holdKind(run.MergeHold) == "command"
+	if err != nil || (v != "fail" && !tierHold && !limitHold && !commandHold) {
 		return
 	}
 	s, err := r.sq()
@@ -1468,7 +1482,7 @@ func (r *Runner) approveHeld(run *Run, head string) {
 		}
 		// a judge HOLD and a hard limit share the ref of their round: the answer that passed a judge HOLD does not approve
 		// the limits the passed head is held for next
-		if limitHold && holdKind(askApproval(a, "", run.PRURL).Hold) != holdKind(run.MergeHold) {
+		if (limitHold || commandHold) && holdKind(askApproval(a, "", run.PRURL).Hold) != holdKind(run.MergeHold) {
 			drifted, why = append(drifted, a), "the approval was given for another hold"
 			continue
 		}
@@ -1512,7 +1526,7 @@ func (r *Runner) approveHeld(run *Run, head string) {
 			return
 		}
 		switch given := (&HeldApproval{Head: head, Hold: run.MergeHold, Ask: a.ID, Ref: a.Ref}); {
-		case tierHold:
+		case tierHold || commandHold: // as the merge command it replaces, it approves the tier too
 			run.TierApproved, run.TierApproval = head, given
 		case limits: // Merge lets exactly these limits pass at this head, or at a later head the approval carries over to
 			run.HeldApproval = given
@@ -1888,25 +1902,68 @@ func (r *Runner) mergeNow(run *Run, sha string, t3 bool) {
 	if l != nil {
 		defer l.Close()
 	}
-	// the last look, with nothing but the merge after it: an answer can land while this pass ran
-	if r.stopOverruled(run, sha, nil) {
+	// the last look and the merge call exclude recording an answer of this task (closeAskAt): an answer recorded first
+	// is seen by the look, one that comes during the call waits for its end. No lock, no merge in this pass.
+	al, err := r.lockErr(answerLockName(run.Task), false)
+	if err != nil {
 		run.Car, run.Rode = nil, false
+		run.MergeHold = answerBusyHold + firstLine(err.Error())
+		if !errors.Is(err, errLockBusy) { // not an answer: say what is wrong with the lock file
+			run.MergeHold = "the answer lock of the task cannot be taken, no merge until it can: " + firstLine(err.Error())
+		}
 		return
 	}
-	run.Unattended = t3 // kept when only a later pass confirms the merge
+	defer al.Close()
+	setMergeNote(al, mergeNoteLooking, sha) // a waiting answer sees the merge side, also in a slow last look
+	// the last look, with nothing but the merge after it
+	if r.stopOverruled(run, sha, nil) {
+		run.Car, run.Rode = nil, false
+		setMergeNote(al, mergeNoteOpen, sha)
+		return
+	}
+	setMergeNote(al, mergeNoteCalling, sha) // left behind by a crash: the answer says the PR may have been merged
+	run.Unattended = t3                     // kept when only a later pass confirms the merge
 	rc, _, errs := r.Tools.GH("", "pr", "merge", run.PRURL, "--squash", "--delete-branch", "--match-head-commit", sha)
 	pr, err := PRView(r.Tools, run.PRURL)
 	switch {
 	case err == nil && pr.State == "MERGED": // gh can also fail after the merge, on the branch delete
+		setMergeNote(al, mergeNoteMerged, sha)
+		al.Close() // the merge call is over: a waiting answer need not wait out the bookkeeping too
 		r.finish(run, pr)
 	case rc != 0:
+		setMergeNote(al, mergeNoteCalled, sha) // the PR could not be read: the outcome is unknown
 		if err == nil {
+			setMergeNote(al, mergeNoteOpen, sha)
 			run.Unattended = false // not merged: a later merge by hand is not the runner's
 			run.Car, run.Rode = nil, false
 		}
 		run.MergeHold = "gh pr merge failed: " + firstLine(errs)
 	default:
+		setMergeNote(al, mergeNoteCalled, sha)
 		run.MergeHold = "merge not confirmed yet"
+	}
+}
+
+// answerBusyHold is the hold of a merge skipped because the answer lock of the task could not be taken.
+const answerBusyHold = "an answer to the task is being recorded, merge in the next pass: "
+
+// answerLockName is the lock file that recording an answer of task and the last look plus merge call of task share.
+func answerLockName(task string) string { return "answer-" + task }
+
+// The merge note is the first word of the answer lock file: what the last merge call of the task did.
+const (
+	mergeNoteLooking = "looking" // the last look runs
+	mergeNoteCalling = "calling" // a merge call runs; left behind only by a crash, so its end is unknown
+	mergeNoteCalled  = "called"  // the merge call ended and its outcome is unknown (a PR that could not be read)
+	mergeNoteMerged  = "merged"
+	mergeNoteOpen    = "open"     // no merge, or the PR stayed open
+	mergeNoteAnswer  = "answered" // an answer held the lock since the last merge call: its note is spent
+)
+
+func setMergeNote(l *runnerLock, note, sha string) {
+	if l.Truncate(0) == nil {
+		_, _ = l.WriteAt([]byte(note+" "+sha+"\n"), 0)
+		_ = l.Sync()
 	}
 }
 

@@ -817,7 +817,16 @@ func (pt *publicText) gh(a []string) error {
 			repo = x[2:]
 		}
 	}
-	pos := ghPositionals(a)
+	for _, pos := range ghReadings(a) {
+		if err := pt.ghReading(a, repo, pos); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ghReading checks one positional reading of a gh command (see ghReadings).
+func (pt *publicText) ghReading(a []string, repo string, pos []string) error {
 	if len(pos) < 2 && !(len(pos) > 0 && pos[0] == "api") {
 		return nil
 	}
@@ -874,7 +883,8 @@ func (pt *publicText) gh(a []string) error {
 // ghAPI is PublicText.gh_api.
 func (pt *publicText) ghAPI(a []string, repo string) error {
 	method, endpoint := "", ""
-	haveEndpoint := false
+	haveEndpoint, seenAPI := false, false
+	plain, havePlain := "", false
 	var texts, files []string
 	for j := 0; j < len(a); j++ {
 		x := a[j]
@@ -910,14 +920,30 @@ func (pt *publicText) ghAPI(a []string, repo string) error {
 			files = append(files, x[len("--input="):])
 		case in(set("-H", "--header", "-q", "--jq", "-t", "--template", "--hostname", "--cache", "-R", "--repo"), x) && j+1 < len(a):
 			j++
-		case !strings.HasPrefix(x, "-") && x != "api" && !haveEndpoint:
-			endpoint, haveEndpoint = x, true
+		case x == "api" && !seenAPI:
+			seenAPI = true // the endpoint follows the verb, never a global flag value before it (T-2497)
+		case !strings.HasPrefix(x, "-") && x != "api":
+			if !havePlain {
+				plain, havePlain = x, true // the reading before T-2497: the first positional that is not api
+			}
+			if seenAPI && !haveEndpoint {
+				endpoint, haveEndpoint = x, true
+			}
 		}
 	}
 	hasBody := len(texts) > 0 || len(files) > 0
 	if !(hasBody || method == "POST" || method == "PATCH" || method == "PUT" || method == "DELETE") || method == "GET" {
 		return nil
 	}
+	// both endpoint readings are checked, so an api token taken as a flag value cannot hide the endpoint (T-2497)
+	if err := pt.ghAPIEndpoint(endpoint, repo, texts, files); err != nil || plain == endpoint {
+		return err
+	}
+	return pt.ghAPIEndpoint(plain, repo, texts, files)
+}
+
+// ghAPIEndpoint is the rest of PublicText.gh_api for one reading of the endpoint.
+func (pt *publicText) ghAPIEndpoint(endpoint, repo string, texts, files []string) error {
 	m := rePTRepos.FindStringSubmatch(endpoint)
 	slug := ""
 	switch {
