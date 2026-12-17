@@ -284,7 +284,7 @@ func (a *Analyzer) archiveExtract(name string, rest []string) (bool, error) {
 				continue
 			case in(pyLauncherModules, mod):
 				// after a module flag (-m, a short cluster holding m such as -ms or -mzipfile, or any prefix of --module down
-				// to --mo, as getopt, optparse and argparse accept), the first archive or launcher module is the one run
+				// to --m, as getopt, optparse and argparse accept), the first archive or launcher module is the one run
 				flagged := false
 				for j := k; j < len(args); j++ {
 					x := args[j]
@@ -293,7 +293,7 @@ func (a *Analyzer) archiveExtract(name string, rest []string) (bool, error) {
 						continue launcher
 					}
 					attached := ""
-					if base, val, _ := strings.Cut(x, "="); strings.HasPrefix(base, "--mo") && strings.HasPrefix("--module", base) {
+					if base, val, _ := strings.Cut(x, "="); strings.HasPrefix(base, "--m") && strings.HasPrefix("--module", base) {
 						flagged, attached = true, val
 					} else if i := strings.IndexByte(x, 'm'); i > 0 && strings.HasPrefix(x, "-") && !strings.HasPrefix(x, "--") {
 						flagged, attached = true, x[i+1:]

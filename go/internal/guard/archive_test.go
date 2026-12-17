@@ -175,7 +175,8 @@ func TestArchiveLauncherAndSiblingTools(t *testing.T) {
 		"python3 -m runpy cProfile -m zipfile -e a.zip "+git, "python3 -m cProfile -ms time zipfile -e a.zip "+git,
 		"python3 -m pdb -mzipfile -e a.zip "+git, "python3 -m trace -c --mod zipfile -e a.zip "+git,
 		"python3 -m trace -c --module=tarfile -e a.tar "+git, "python3 -m profiling.tracing -m zipfile -e a.zip "+git,
-		"python3 -m profiling.sampling run -m tarfile -e a.tar "+git, "python3 -m coverage run -m zipfile -e a.zip "+git)
+		"python3 -m profiling.sampling run -m tarfile -e a.tar "+git, "python3 -m coverage run -m zipfile -e a.zip "+git,
+		"python3 -m coverage run --m zipfile -e a.zip "+git)
 	a.expect(t, noPushRolesList, a.repo, 2, "llvm-ar x a.a", "llvm-ar -X 32 x a.a", "llvm-ar --format gnu x a.a",
 		"llvm-ar --rsp-quoting posix x a.a", "gcc-ar v -x a.a", "ar v -x a.a", "x86_64-linux-gnu-ar x a.a",
 		"x86_64-linux-gnu-gcc-ar-12 x a.a", "aarch64-linux-gnu-ar x a.a", "gcc-ar --record-libdeps foo x a.a")
