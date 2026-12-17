@@ -140,7 +140,10 @@ func TestEvalJudgeOnlyConflict(t *testing.T) {
 		t.Fatalf("running checks: state %s, hold %q, judges %v, prompts %q", w.run.State, w.run.MergeHold, w.run.Judges, w.sent)
 	}
 	// past ci_timeout_s the judge reads the conflict with CI as it stands
-	w.run.CI.Since, w.run.CI.Polled = 0, 0
+	if w.run.CI.Conflict == 0 {
+		t.Fatal("the conflict wait has no start")
+	}
+	w.run.CI.Conflict, w.run.CI.Polled = 1, 0
 	w.r.gated(w.run)
 	w.judged(t, "CI: pending after")
 }

@@ -225,31 +225,35 @@ func (r *Runner) evalJudgeConflict(run *Run, ci string) {
 }
 
 // conflictCI says what CI reports on head without starting anything: a conflicting head may never get a CI run. wait
-// is true while CI on head still runs or cannot be read, so the judge reads the result.
-func (r *Runner) conflictCI(run *Run, head string, checks []map[string]any) (ci string, wait bool) {
+// is true while CI on head still runs, is not settled or cannot be read, so the judge reads the result; endless is
+// true for a live local gate_cmd job, which always ends, so its queue time does not count against ci_timeout_s.
+func (r *Runner) conflictCI(run *Run, head string, checks []map[string]any, now time.Time) (ci string, wait, endless bool) {
 	none, err := r.ciMode(run.Project)
 	switch {
 	case err != nil:
-		return "not read: " + firstLine(err.Error()), true
+		return "not read: " + firstLine(err.Error()), true, false
 	case none && (run.LocalCI == nil || run.LocalCI.Head != head) && r.localJobOf(run.Task, head) != nil:
-		return "gate_cmd still running on this head (ci_gate none)", true
+		return "gate_cmd still running on this head (ci_gate none)", true, true
 	case none && (run.LocalCI == nil || run.LocalCI.Head != head):
-		return "not run on this head (ci_gate none)", false
+		return "not run on this head (ci_gate none)", false, false
 	case none:
 		verdict, failed := run.LocalCI.verdict(head)
-		return strings.TrimSpace(verdict + " (ci_gate none) " + strings.Join(failed, ", ")), false
+		return strings.TrimSpace(verdict + " (ci_gate none) " + strings.Join(failed, ", ")), false, false
 	case len(checks) == 0:
-		return "no PR checks ran on this head", false
+		return "no PR checks ran on this head", false, false
 	}
 	verdict, rows := ciRows(checks)
-	if verdict == "red" {
+	switch {
+	case verdict == "red":
 		names := make([]string, len(rows))
 		for i, c := range rows {
 			names[i] = checkName(c)
 		}
-		return "red, failed checks: " + strings.Join(names, ", "), false
+		return "red, failed checks: " + strings.Join(names, ", "), false, false
+	case verdict == "green" && !r.ciSettled(run, checks, now): // required checks missing, or green too briefly
+		return "pending (green so far, not settled)", true, false
 	}
-	return verdict, verdict == "pending"
+	return verdict, verdict == "pending", false
 }
 
 // evalHeadMoved fails a judge-only eval run whose PR head is not the head its eval gate passed: the gate record and

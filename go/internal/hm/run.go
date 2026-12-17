@@ -1226,10 +1226,13 @@ func (r *Runner) gated(run *Run) {
 		}
 		run.Head = pr.HeadRefOid
 		r.ciPolled(run, now)
-		ci, wait := r.conflictCI(run, pr.HeadRefOid, pr.Checks)
+		if run.CI.Conflict == 0 {
+			run.CI.Conflict = now.Unix()
+		}
+		ci, wait, endless := r.conflictCI(run, pr.HeadRefOid, pr.Checks, now)
 		switch limit := int64(cfgInt(r.Store, "ci_timeout_s")); {
-		case wait && now.Unix()-run.CI.Since < limit:
-			run.MergeHold = "the PR conflicts with " + run.Base + "; the judge waits for CI: " + ci
+		case wait && (endless || now.Unix()-run.CI.Conflict < limit):
+			run.MergeHold = "the PR conflicts with " + run.Base + "; the judge holds until CI on the head reports (now: " + ci + ")"
 			r.ciOverdue(run, now)
 		case wait: // a conflicting head may never finish CI: past ci_timeout_s the judge reads it as it stands
 			r.evalJudgeConflict(run, fmt.Sprintf("%s after %d s (ci_timeout_s)", ci, limit))
