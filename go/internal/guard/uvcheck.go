@@ -106,7 +106,27 @@ func shellInline(rest []string, attached bool) (code string, ok bool) {
 }
 
 // fishValued are the fish options whose value is a word of its own; -c and -C are read by fishInline itself.
-var fishValued = set("-d", "--debug", "-o", "--debug-output", "-f", "--features", "--profile", "--profile-startup")
+var fishValued = set("-d", "--debug", "-o", "--debug-output", "-f", "--features", "--profile", "--profile-startup",
+	"-p", "-D", "--debug-stack-frames")
+
+// fishLong returns the fish long option that x names in full or by a unique prefix, as fish reads it.
+func fishLong(x string) string {
+	found := x
+	n := 0
+	for _, o := range []string{"--command", "--init-command", "--debug", "--debug-output", "--features", "--profile",
+		"--profile-startup", "--debug-stack-frames"} {
+		if o == x {
+			return o
+		}
+		if strings.HasPrefix(o, x) {
+			found, n = o, n+1
+		}
+	}
+	if n == 1 {
+		return found
+	}
+	return x
+}
 
 // fishInline returns the code fish runs from its arguments: the init commands (-C, --init-command) and the main
 // command (-c, --command), each given attached (--command=x, -cx) or as the next word. main is false when fish reads
@@ -129,6 +149,7 @@ func fishInline(rest []string) (init []string, cmd string, main bool) {
 		}
 		if strings.HasPrefix(x, "--") {
 			name, v, eq := strings.Cut(x, "=")
+			name = fishLong(name)
 			switch {
 			case name == "--command":
 				if !eq {
@@ -156,7 +177,7 @@ func fishInline(rest []string) (init []string, cmd string, main bool) {
 				cmd, main = val(x[j+1:]), true
 			case 'C':
 				init = append(init, val(x[j+1:]))
-			case 'd', 'o', 'f':
+			case 'd', 'o', 'f', 'p', 'D':
 				if j == len(x)-1 {
 					i++
 				}
@@ -173,33 +194,44 @@ func fishInline(rest []string) (init []string, cmd string, main bool) {
 // and main commands, in one shared state), and reports whether the main program was among it. Variables and a cd in
 // that code do not reach the caller, as for a shell in cmd.
 func (a *Analyzer) uvShellInline(rest []string, fish bool, depth int) (bool, error) {
-	var codes []string
 	found := false
 	if fish {
 		init, cmd, main := fishInline(rest)
 		if main {
 			init = append(init, cmd)
 		}
-		if len(init) > 0 {
-			codes = append(codes, strings.Join(init, "\n"))
+		if len(init) > 0 { // each is parsed on its own, in one shared state
+			restore := a.saveShellState()
+			defer restore()
+			for _, code := range init {
+				if err := a.script(code, depth); err != nil {
+					return true, err
+				}
+			}
 		}
-		found = main
-	} else {
-		for _, attached := range []bool{false, true} {
-			if code, ok := shellInline(rest, attached); ok {
-				codes, found = append(codes, code), true
+		return main, nil
+	}
+	for _, attached := range []bool{false, true} {
+		if code, ok := shellInline(rest, attached); ok {
+			found = true
+			restore := a.saveShellState()
+			err := a.script(code, depth)
+			restore()
+			if err != nil {
+				return true, err
 			}
 		}
 	}
-	for _, code := range codes {
-		gcwd, gdyn, ccwd, known, unres, vars := a.gcwd, a.gdyn, a.ccwd, a.ccwdKnown, a.cwdUnres, maps.Clone(a.vars)
-		err := a.script(code, depth)
-		a.gcwd, a.gdyn, a.ccwd, a.ccwdKnown, a.cwdUnres, a.vars = gcwd, gdyn, ccwd, known, unres, vars
-		if err != nil {
-			return true, err
-		}
-	}
 	return found, nil
+}
+
+// saveShellState saves the variables and directory state a nested shell may change and returns the call that puts
+// them back: none of it reaches the caller.
+func (a *Analyzer) saveShellState() func() {
+	gcwd, gdyn, ccwd, known, unres, vars := a.gcwd, a.gdyn, a.ccwd, a.ccwdKnown, a.cwdUnres, maps.Clone(a.vars)
+	return func() {
+		a.gcwd, a.gdyn, a.ccwd, a.ccwdKnown, a.cwdUnres, a.vars = gcwd, gdyn, ccwd, known, unres, vars
+	}
 }
 
 // uvStdinScan runs the stdin scan of the no-push roles on every text the channel carries to the interpreter name.
@@ -277,8 +309,11 @@ func (a *Analyzer) uvCheck(name string, rest []string, depth int, piped, inLoose
 			}
 		}
 		if !inline && !again && starts[k] && (in(Shells, base) || in(Wrappers, base) || base == "uv" || base == "uvx" ||
-			strings.Contains(cand[0], "/")) {
-			if err := a.cmd(cand, depth+1, piped, inLoose, hstrs, assigns, &ch); err != nil {
+			base == "eval" || strings.Contains(cand[0], "/")) {
+			restore := a.saveShellState()
+			err := a.cmd(cand, depth+1, piped, inLoose, hstrs, assigns, &ch)
+			restore()
+			if err != nil {
 				return err
 			}
 		}

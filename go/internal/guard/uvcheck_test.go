@@ -165,6 +165,12 @@ func TestUvRunNestedAndStdinScanned(t *testing.T) {
 		"uv run --foo bar mytool fish -Ctrue -c 'git push'",
 		"uv run --foo bar mytool fish -d 2 -c 'git push'",
 		"uv run --foo bar fish -C true <<< 'git push'", // init only: the program on stdin is still checked
+		"F=.git/config; uv run --foo bar env bash -c 'F=x'; echo hi > $F",
+		"F=.git/config; uv run --foo bar bash <<< 'F=x'; echo hi > $F",
+		"uv run --foo bar mytool fish -p x -c 'git push'",
+		"uv run --foo bar mytool fish --comm 'git push'",
+		"uv run --foo bar mytool fish -C 'echo \\' -c 'git push'",
+		"uv run --foo bar eval 'git push'",
 	}
 	stdin := []string{
 		"uv run python3" + heredoc, "uv run python3 -" + heredoc, "uv run --with x -- python3" + heredoc,
