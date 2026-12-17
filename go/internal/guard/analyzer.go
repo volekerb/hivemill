@@ -363,13 +363,6 @@ func (a *Analyzer) script(text string, depth int) error {
 	if err != nil {
 		return err
 	}
-	if inh == nil { // with inherited stdin, the substitutions are read once, below, with it
-		for _, sub := range subs {
-			if err := a.soft(a.script(sub, depth+1)); err != nil {
-				return err
-			}
-		}
-	}
 	var cmds []pcmd
 	var cur, hs []string
 	piped, dollar := false, false
@@ -552,22 +545,20 @@ func (a *Analyzer) script(text string, depth int) error {
 		}
 		return pipeSrc
 	}
-	groups, union, ok := groupStdin(cmds, trail, procIn, otherIn, hds, reFdInRedirect.MatchString(text), pipeSrcFor)
+	groups, union, ok := groupStdin(cmds, trail, procIn, otherIn, hds, reFdInRedirect.MatchString(text), inh != nil && inh.proc, pipeSrcFor)
 	if !ok || (inh != nil && len(cmds)*(1+len(inh.texts)) > maxGroupStdinWork) {
 		return blockf("too much nested group stdin to scan; split the command")
 	}
-	if inh != nil {
-		union.texts = append(union.texts, inh.texts...)
-		union.proc = union.proc || inh.proc
-	}
-	if len(subs) > 0 && (len(union.texts) > 0 || union.proc) { // T-2540: a quoted substitution reads the stdin around it
-		for _, sub := range subs {
-			a.inherit = &union
-			err := a.soft(a.script(sub, depth+1))
-			a.inherit = nil
-			if err != nil {
-				return err
-			}
+	for _, sub := range subs { // T-2540: a quoted substitution reads the stdin of the groups around its command
+		sin, err := subStdin(sub, cmds, groups, union, inh)
+		if err != nil {
+			return err
+		}
+		a.inherit = sin
+		err = a.soft(a.script(sub, depth+1))
+		a.inherit = nil
+		if err != nil {
+			return err
 		}
 	}
 	for n, c := range cmds {
@@ -596,7 +587,6 @@ func (a *Analyzer) script(text string, depth int) error {
 			}
 			if inh != nil { // T-2540: and the stdin around a command substitution or `sh -c` script
 				g.texts = append(g.texts[:len(g.texts):len(g.texts)], inh.texts...)
-				g.proc = g.proc || inh.proc
 			}
 			chin.hs = append(chin.hs, g.texts...)
 			chin.group = g.texts

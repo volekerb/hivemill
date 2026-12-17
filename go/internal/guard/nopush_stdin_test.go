@@ -231,6 +231,10 @@ func TestGroupStdinReviewFollowups(t *testing.T) {
 		"{ python3 <<< 'print(1)'; } < <(echo x)",
 		"{ python3 <<'X'\nprint(1)\nX\n} < <(echo x)",
 		"{ { python3; } <<< 'print(1)'; } < <(echo x)",
+		"{ x=\"$(python3 <<< 'print(1)')\"; } < <(echo x)",
+		"while read f; do n=\"$(python3 - <<'X'\nprint(1)\nX\n)\"; done < <(git ls-files)",
+		"{ sh -c 'python3 <<< \"print(1)\"'; } < <(echo x)",
+		"{ cat; } <<< \"" + push + "\"; y=\"$(python3)\"",
 	}
 	neighbours := []string{
 		"python3 -m code < <(echo 'print(1)')",
@@ -241,6 +245,10 @@ func TestGroupStdinReviewFollowups(t *testing.T) {
 		"{ python3 <<< 'print(1)' < <(echo 'print(1)'); }",
 		"{ python3 <<< \"" + push + "\"; } < <(echo x)",
 		"python3 -m json.tool <<< x; python3 < <(echo 'print(1)')",
+		"PYTHONINSPECT=1 python3 -m json.tool < <(echo 'print(1)')",
+		"export PYTHONINSPECT=1; python3 -m json.tool < <(echo 'print(1)')",
+		"{ x=\"$(python3)\"; } < <(echo 'print(1)')",
+		"{ sh -c 'python3'; } < <(echo 'print(1)')",
 	}
 	for _, role := range []string{"qa", "researcher"} {
 		for _, cmd := range allowed {

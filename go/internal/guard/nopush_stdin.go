@@ -59,8 +59,8 @@ const maxGroupStdinWork = 1 << 16
 // substitution does not reach a command or group whose own stdin is a heredoc or here-string and that has no other
 // input redirect, unless the script redirects a numbered or named descriptor (fdRedir): then nothing is dropped.
 // It returns the stdin per command, the union of every group stdin, and false when the work bound is exceeded.
-func groupStdin(cmds []pcmd, trail map[int]byte, procIn, otherIn map[int]bool, hds map[int][]string, fdRedir bool,
-	pipeSrc func(int) string) (map[int]*groupIn, groupIn, bool) {
+func groupStdin(cmds []pcmd, trail map[int]byte, procIn, otherIn map[int]bool, hds map[int][]string, fdRedir,
+	inhProc bool, pipeSrc func(int) string) (map[int]*groupIn, groupIn, bool) {
 	type open struct {
 		start, outer int
 		closer       string // "}", "done", "fi", "esac", or ")" for a subshell or process substitution
@@ -208,6 +208,13 @@ func groupStdin(cmds []pcmd, trail map[int]byte, procIn, otherIn map[int]bool, h
 	}
 	if len(stack) > 0 {
 		balanced = false
+	}
+	if inhProc { // T-2540: an inherited process substitution is an outer frame around the whole script
+		if balanced {
+			add(0, len(cmds)-1, groupIn{proc: true}, true)
+		} else {
+			all = append(all, groupIn{proc: true})
+		}
 	}
 	if !balanced {
 		for _, g := range all {
@@ -401,9 +408,10 @@ func markGroupWords(text string) (string, map[string]string) {
 var reFdInRedirect = regexp.MustCompile(`(?:[0-9]|\{[A-Za-z_][A-Za-z_0-9]*\})<`)
 
 // procStdinProgram narrows stdinProgram for the process-substitution refusal (T-2540): the standard-library JSON
-// formatter run as the first option (`-m json.tool`) reads its input as data, never as a program.
-func procStdinProgram(name string, rest []string) bool {
-	if isPythonName(name) && len(rest) >= 2 && rest[0] == "-m" && rest[1] == "json.tool" {
+// formatter run as the first option (`-m json.tool`) reads its input as data, never as a program. A PYTHON* variable
+// anywhere in the command (PYTHONINSPECT, PYTHONSTARTUP, ...) can turn the rest of stdin into a program: no exemption.
+func procStdinProgram(name string, rest []string, text string) bool {
+	if isPythonName(name) && len(rest) >= 2 && rest[0] == "-m" && rest[1] == "json.tool" && !strings.Contains(text, "PYTHON") {
 		return false
 	}
 	return stdinProgram(name, rest)
@@ -421,4 +429,39 @@ func shellStdin(ch *stdinChannel) *groupIn {
 		texts = append(texts, ch.pipe)
 	}
 	return &groupIn{texts: texts, proc: ch.proc}
+}
+
+// subStdin is the stdin a quoted command substitution inherits (T-2540): the group stdin of each command whose words
+// hold it, and the stdin inherited by the script around it. A substitution no command word holds gets the stdin of
+// every group in the script (fails closed). Nil when there is none.
+func subStdin(sub string, cmds []pcmd, groups map[int]*groupIn, union groupIn, inh *groupIn) (*groupIn, error) {
+	var g groupIn
+	hit := false
+	for n, c := range cmds {
+		for _, w := range c.words {
+			if strings.Contains(w, sub) {
+				hit = true
+				if gn := groups[n]; gn != nil {
+					g.texts = append(g.texts, gn.texts...)
+					g.proc = g.proc || gn.proc
+				}
+				break
+			}
+		}
+		if len(g.texts) > maxGroupStdinWork {
+			return nil, blockf("too much nested group stdin to scan; split the command")
+		}
+	}
+	if !hit {
+		g.texts = append(g.texts, union.texts...)
+		g.proc = g.proc || union.proc
+	}
+	if inh != nil {
+		g.texts = append(g.texts, inh.texts...)
+		g.proc = g.proc || inh.proc
+	}
+	if len(g.texts) == 0 && !g.proc {
+		return nil, nil
+	}
+	return &g, nil
 }
