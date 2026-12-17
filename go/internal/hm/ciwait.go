@@ -276,3 +276,15 @@ func finishedFailed(checks []map[string]any) []map[string]any {
 	_, failed := ciRows(done)
 	return failed
 }
+
+// dropLocalCIJob ends the local CI job of a task's head, if it has one, under the local CI lock.
+func (r *Runner) dropLocalCIJob(task, head string) {
+	l := r.lock("localci", true)
+	if l == nil {
+		return
+	}
+	defer l.Close()
+	if j := r.localJobOf(task, head); j != nil {
+		r.dropCIJob(j)
+	}
+}

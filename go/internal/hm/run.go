@@ -1266,15 +1266,16 @@ func (r *Runner) gated(run *Run) {
 		// a conflicting head may never get its CI result: past ci_timeout_s the judge reads it as it stands
 		limit := int64(cfgInt(r.Store, "ci_timeout_s"))
 		conflictDue := conflict && now.Unix()-run.CI.Conflict >= limit
+		if none && conflictDue {
+			if v, _ := run.LocalCI.verdict(pr.HeadRefOid); v == "pending" {
+				// no gate_cmd result yet: none is started again, and a running job is dropped, as nothing reads it
+				r.dropLocalCIJob(run.Task, pr.HeadRefOid)
+				r.evalJudgeConflict(run, fmt.Sprintf("local CI pending after %d s (ci_timeout_s)", limit))
+				return
+			}
+		}
 		if none {
 			if err := r.localCI(run, pr.HeadRefOid); err != nil {
-				if conflictDue && errors.Is(err, errLocalCIRunning) {
-					if j := r.localJobOf(run.Task, pr.HeadRefOid); j != nil {
-						r.dropCIJob(j) // nothing reads its result once the judge starts: free the slot
-					}
-					r.evalJudgeConflict(run, fmt.Sprintf("local CI pending after %d s (ci_timeout_s)", limit))
-					return
-				}
 				run.MergeHold = err.Error()
 				r.ciOverdue(run, now)
 				return
