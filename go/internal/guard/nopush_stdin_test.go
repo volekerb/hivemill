@@ -81,3 +81,80 @@ func TestStdinScanPythonExtractUnicode(t *testing.T) {
 		}
 	}
 }
+
+// T-2493: stdin attached to an enclosing command group (brace group, subshell, loop, if) or a process substitution
+// reaches the interpreter inside it; the no-push stdin scan reads it too. Plain data for a harmless command stays allowed.
+func TestStdinScanEnclosingGroup(t *testing.T) {
+	push := "import subprocess; subprocess.run(['git','push'])"
+	forms := func(body string) []string {
+		return []string{
+			"{ python3; } <<'E'\n" + body + "\nE",
+			"{ true; python3 -; } <<'E'\n" + body + "\nE",
+			"{ python3; } <<< \"" + body + "\"",
+			"(python3) <<'E'\n" + body + "\nE",
+			"( python3 ) <<< \"" + body + "\"",
+			"while read x; do python3; done <<'E'\n" + body + "\nE",
+			"for i in 1; do python3; done <<'E'\n" + body + "\nE",
+			"if true; then python3; fi <<'E'\n" + body + "\nE",
+			"echo \"" + body + "\" | (python3)",
+			"cat <<'E' | (python3)\n" + body + "\nE",
+			"echo \"" + body + "\" | while read x; do python3; done",
+			"echo $((1<<2)); python3 <<'B'\n" + body + "\nB",
+			"echo $((1<<$x)); python3 <<'B'\n" + body + "\nB",
+			"{ case 1 in 1) ;; esac; python3; } <<'E'\n" + body + "\nE",
+			"case 1 in 1) python3 ;; esac <<'E'\n" + body + "\nE",
+			"case 1 in (1) python3 ;; esac <<'E'\n" + body + "\nE",
+			"{ \"}\"; python3; } <<'E'\n" + body + "\nE",
+			"while read x; do \"done\"; python3; done <<'E'\n" + body + "\nE",
+			"{ function f { :; }; python3; } <<'E'\n" + body + "\nE",
+			"(python3)<<'E'\n" + body + "\nE",
+			"(python3)<<<\"" + body + "\"",
+			"{ uv run python3; } <<< \"" + body + "\"",
+			"case 1 in 1) echo \"" + body + "\" | (python3) ;; esac",
+			"echo $((1<<(2))); python3 <<'B'\n" + body + "\nB",
+			"echo $((1<<2>>1)); python3 <<'B'\n" + body + "\nB",
+		}
+	}
+	for _, role := range []string{"qa", "researcher"} {
+		for _, cmd := range forms(push) {
+			if err := Check(cmd, "", role, false); err == nil {
+				t.Errorf("%s %q: allowed, want stdin scan block", role, cmd)
+			}
+		}
+		// an interpreter reading its program from a process substitution cannot be scanned: refused whatever it holds
+		for _, cmd := range []string{
+			"python3 < <(echo 'print(1)')",
+			"{ python3; } < <(echo 'print(1)')",
+			"while read x; do python3; done < <(echo 'print(1)')",
+			"(python3)< <(echo 'print(1)')",
+			"uv run python3 < <(echo 'print(1)')",
+			"{ python3 <&0; } < <(echo 'print(1)')",
+			"{ python3 < /dev/stdin; } < <(echo 'print(1)')",
+			"{ cat | python3; } < <(echo 'print(1)')",
+			"{ python3 <<< 'print(1)' 0<&3; } 3< <(echo 'print(1)')",
+			"{ python3 3< /dev/null; } < <(echo 'print(1)')",
+			"{ python3 < /dev/fd/3; } 3< <(echo 'print(1)')",
+			"while read f; do echo \"$f\" | python3; done < <(echo 'print(1)')",
+			"echo x | { python3; } < <(echo 'print(1)')",
+			"pypy3 < <(echo 'print(1)')",
+			"{ pypy3; } < <(echo 'print(1)')",
+		} {
+			if err := Check(cmd, "", role, false); err == nil {
+				t.Errorf("%s %q: allowed, want process substitution stdin block", role, cmd)
+			}
+		}
+		allowed := append(forms("print(1)"),
+			"while read x; do echo \"$x\"; done <<'E'\ngit push\nE",
+			"{ cat; wc -l; } <<< 'git push'",
+			"echo 'git push' | (wc -l)",
+			"while read x; do echo \"$x\"; done < <(ls)",
+			"echo $((1<<2))",
+			"{ python3 script.py; } <<'E'\ngit push\nE",
+		)
+		for _, cmd := range allowed {
+			if err := Check(cmd, "", role, false); err != nil {
+				t.Errorf("%s %q: refused (%v), want allowed", role, cmd, err)
+			}
+		}
+	}
+}

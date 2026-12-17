@@ -67,6 +67,11 @@ func (a *Analyzer) uvCheck(name string, rest []string, depth int, piped, inLoose
 		// Match worker-guard.py uv_check: inner cmd does not get the wrapper stdin= tuple (no heredoc bodies).
 		// Use piped/hstrs/pipe_src only — same as cmd(..., stdin=None) before loose forwards an effective tuple.
 		ch := a.activeStdin(nil, piped, hstrs)
+		if stdin != nil { // T-2493: enclosing-group stdin and a process substitution still reach the inner command
+			ch.hs = append(append([]string(nil), ch.hs...), stdin.group...)
+			ch.group = stdin.group
+			ch.proc = stdin.proc
+		}
 		return a.cmd(words[i:], depth+1, piped, inLoose, hstrs, assigns, &ch)
 	}
 	return nil
