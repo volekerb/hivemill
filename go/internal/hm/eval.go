@@ -225,12 +225,14 @@ func (r *Runner) evalJudgeConflict(run *Run, ci string) {
 }
 
 // conflictCI says what CI reports on head without starting anything: a conflicting head may never get a CI run. wait
-// is true while PR checks on head still run, so the judge reads their result.
+// is true while CI on head still runs or cannot be read, so the judge reads the result.
 func (r *Runner) conflictCI(run *Run, head string, checks []map[string]any) (ci string, wait bool) {
 	none, err := r.ciMode(run.Project)
 	switch {
 	case err != nil:
-		return "not read: " + firstLine(err.Error()), false
+		return "not read: " + firstLine(err.Error()), true
+	case none && (run.LocalCI == nil || run.LocalCI.Head != head) && r.localJobOf(run.Task, head) != nil:
+		return "gate_cmd still running on this head (ci_gate none)", true
 	case none && (run.LocalCI == nil || run.LocalCI.Head != head):
 		return "not run on this head (ci_gate none)", false
 	case none:

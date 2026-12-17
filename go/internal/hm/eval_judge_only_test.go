@@ -139,6 +139,10 @@ func TestEvalJudgeOnlyConflict(t *testing.T) {
 	if w.run.State != Gated || len(w.run.Judges) != 0 || len(w.sent) != 0 || w.run.MergeHold == "" {
 		t.Fatalf("running checks: state %s, hold %q, judges %v, prompts %q", w.run.State, w.run.MergeHold, w.run.Judges, w.sent)
 	}
+	// past ci_timeout_s the judge reads the conflict with CI as it stands
+	w.run.CI.Since, w.run.CI.Polled = 0, 0
+	w.r.gated(w.run)
+	w.judged(t, "CI: pending after")
 }
 
 func TestNormalRunRedCIStillResumes(t *testing.T) {

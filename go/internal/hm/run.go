@@ -1227,17 +1227,23 @@ func (r *Runner) gated(run *Run) {
 		run.Head = pr.HeadRefOid
 		r.ciPolled(run, now)
 		ci, wait := r.conflictCI(run, pr.HeadRefOid, pr.Checks)
-		if wait {
-			run.MergeHold = "the PR conflicts with " + run.Base + "; the judge waits for the running checks"
+		switch limit := int64(cfgInt(r.Store, "ci_timeout_s")); {
+		case wait && now.Unix()-run.CI.Since < limit:
+			run.MergeHold = "the PR conflicts with " + run.Base + "; the judge waits for CI: " + ci
 			r.ciOverdue(run, now)
-			return
+		case wait: // a conflicting head may never finish CI: past ci_timeout_s the judge reads it as it stands
+			r.evalJudgeConflict(run, fmt.Sprintf("%s after %d s (ci_timeout_s)", ci, limit))
+		default:
+			r.evalJudgeConflict(run, ci)
 		}
-		r.evalJudgeConflict(run, ci)
 	case pr.Mergeable == "CONFLICTING":
 		run.History = append(run.History, fmt.Sprintf("round %d: the PR conflicts with %s", run.Round, run.Base))
 		r.resume(run, fmt.Sprintf("Your PR conflicts with %s. Run `git fetch origin && git merge origin/%s`, resolve, re-run the "+
 			"affected tests, %s.", run.Base, run.Base, pushAndStop))
 	default:
+		if judgeOnly(run) && r.evalHeadMoved(run, pr.HeadRefOid) {
+			return
+		}
 		run.Head, run.MergeHold = pr.HeadRefOid, ""
 		r.ciPolled(run, now)
 		if r.regateMovedHead(run, pr.HeadRefOid, now) {
@@ -1292,9 +1298,7 @@ func (r *Runner) gated(run *Run) {
 				return
 			}
 			if judgeOnly(run) { // no session to send back: the judge reads the red CI
-				if !r.evalHeadMoved(run, pr.HeadRefOid) {
-					r.evalJudgeRedCI(run, none, failed, rows)
-				}
+				r.evalJudgeRedCI(run, none, failed, rows)
 				return
 			}
 			if run.Machine != "" && machineDown(r.Tools, run.Machine) {
@@ -1308,9 +1312,6 @@ func (r *Runner) gated(run *Run) {
 				r.ciRed(run, rows)
 			}
 		case "green":
-			if judgeOnly(run) && r.evalHeadMoved(run, pr.HeadRefOid) {
-				return
-			}
 			run.CINote = "" // a red or conflict note from a held judge start no longer holds
 			r.startJudge(run)
 		default:
