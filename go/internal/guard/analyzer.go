@@ -55,6 +55,10 @@ type Analyzer struct {
 	inFile           bool                // script() is scanning a script file, not the text of the call (T-1015)
 	fileSrc          string              // the text of those script files (T-1015)
 	gitAliases       map[string]struct{} // lower-case aliases an enclosing git command sets with `-c` (T-1015)
+
+	downloadScans     map[string]downloadScan // T-2527: the last substDownloads result of each download tool
+	downloadScanCount int                     // how many texts substDownloads scanned
+	downloadRawCount  int                     // how many times persistDownload judged the names of a scan
 }
 
 // reOtherFdHeredoc matches a heredoc or here-string on a descriptor other than stdin (T-1015).
