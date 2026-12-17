@@ -26,10 +26,12 @@ const (
 // CIWait is the runner's wait for one head's checks (Run.CI; nil outside a wait).
 type CIWait struct {
 	Head          string
-	Since, Polled int64 // unix seconds: the wait began, the last poll
-	Green         int64 // unix seconds: the first of the green reads in a row (0: the last read was not green)
-	Alerted       bool  // the timeout alert was sent
-	QueueNoted    bool  // the queue wait of the local job was reported (ci.queue_wait)
+	Since, Polled int64  // unix seconds: the wait began, the last poll
+	Green         int64  // unix seconds: the first of the green reads in a row (0: the last read was not green)
+	Alerted       bool   // the timeout alert was sent
+	QueueNoted    bool   // the queue wait of the local job was reported (ci.queue_wait)
+	Conflict      int64  // unix seconds: a judge-only eval first saw this head CONFLICTING (run.go gated)
+	Red           string // the failed checks of this head a judge-only eval already counted as a red round (eval.go)
 }
 
 // ciInterval is ci_poll_s less a little slack: the daemon passes about that often, and a pass that comes a moment early
@@ -116,12 +118,12 @@ func (r *Runner) ciOverdue(run *Run, now time.Time) {
 	limit := int64(cfgInt(r.Store, "ci_timeout_s"))
 	since := run.CI.Since
 	if j := r.localJobOf(run.Task, run.CI.Head); j != nil {
-		if j.Started.IsZero() {
+		if j.Started.IsZero() && !j.unresolvedStart() {
 			if !run.CI.QueueNoted && now.Unix()-since >= limit {
 				run.CI.QueueNoted = true
 				depth := 0
 				for _, q := range r.ciJobs() {
-					if q.Started.IsZero() && !q.Dropped && q.Failed == "" {
+					if q.Started.IsZero() && !q.unresolvedStart() && !q.Dropped && q.Failed == "" {
 						depth++
 					}
 				}
@@ -130,7 +132,9 @@ func (r *Runner) ciOverdue(run *Run, now time.Time) {
 			return
 		}
 		run.CI.QueueNoted = false // a later re-queue is reported again
-		since = j.Started.Unix()
+		if !j.Started.IsZero() {
+			since = j.Started.Unix()
+		}
 	}
 	if run.CI.Alerted || now.Unix()-since < limit {
 		return

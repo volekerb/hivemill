@@ -401,6 +401,61 @@ func TestRetryRefusesCancelledTask(t *testing.T) {
 	}
 }
 
+func TestRetryStoppedLocalCIWait(t *testing.T) {
+	for _, status := range []string{"queued", "running"} {
+		t.Run(status, func(t *testing.T) {
+			r, s, _ := plannerRunner(t, "")
+			id := refileAdd(t, s, "zz-test interrupted CI", "todo", "[]")
+			const url = "https://github.com/zz-test/www/pull/7"
+			stopRun(t, r, s, id, Run{
+				State: Gated, Branch: "factory/zz-kept", PRURL: url,
+				Head: strings.Repeat("a", 40), Dispatched: "2025-01-01T01:00:00Z", Gated: "2025-01-01T01:02:00Z",
+				MergeHold: "local CI " + status + " since 2025-01-01T01:01:00Z",
+			})
+			if readyIDs(t, r)[id] {
+				t.Fatal("a stopped task was dispatched without an explicit retry")
+			}
+			r.Tools.GH = fakePRLookup(url, "CLOSED")
+			if _, err := r.Retry(id, ""); !errors.Is(err, ErrRefused) || readyIDs(t, r)[id] {
+				t.Fatalf("retry with closed PR: %v", err)
+			}
+			r.Tools.GH = fakePRLookup(url, "OPEN")
+			if _, err := r.Retry(id, ""); err != nil || !readyIDs(t, r)[id] {
+				t.Fatalf("retry did not restore eligibility: %v", err)
+			}
+			saved, _ := s.Run(id)
+			if saved.State != Cancelled || saved.Branch != "factory/zz-kept" || saved.PRURL == "" {
+				t.Fatalf("lost the stopped attempt or its PR: %+v", saved)
+			}
+		})
+	}
+}
+
+func TestStoppedCIWaitKeepsAmbiguousHolds(t *testing.T) {
+	for name, change := range map[string]func(*Run){
+		"explicit hold":   func(x *Run) { x.HeldStop = true },
+		"hold time":       func(x *Run) { x.HeldAt = x.Gated },
+		"judge":           func(x *Run) { x.JudgeHead = x.Head },
+		"failure":         func(x *Run) { x.FailReason = "merge blocked: owner review" },
+		"mixed reason":    func(x *Run) { x.MergeHold += " (owner review)" },
+		"invalid time":    func(x *Run) { x.MergeHold = "local CI queued since yesterday" },
+		"earlier attempt": func(x *Run) { x.Dispatched = x.Gated },
+		"missing gate":    func(x *Run) { x.Gated = "" },
+		"missing PR":      func(x *Run) { x.PRURL = "" },
+	} {
+		x := Run{State: Cancelled, Outcome: "cancelled", PRURL: "https://github.com/zz-test/www/pull/1",
+			Head: strings.Repeat("a", 40), Dispatched: "2025-01-01T01:00:00Z", Gated: "2025-01-01T01:02:00Z",
+			Ended: "2025-01-01T02:00:00Z", MergeHold: "local CI queued since 2025-01-01T01:01:00Z"}
+		if stoppedOwnerHold(&x) {
+			t.Fatal("plain queue wait classified as a hold")
+		}
+		change(&x)
+		if !stoppedOwnerHold(&x) {
+			t.Errorf("%s lost its hold", name)
+		}
+	}
+}
+
 func TestRetryPreservesLegacyStoppedHold(t *testing.T) {
 	for _, run := range []Run{
 		{State: Cancelled, MergeHold: "owner review required"},

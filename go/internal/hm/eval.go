@@ -34,6 +34,9 @@ func (r *Runner) EvalStart(id, mode string) error {
 	if old, _ := r.Store.Run(id); old != nil && Active(old.State) {
 		return fmt.Errorf("%w: %s already has an active run (%s)", ErrRefused, id, old.State)
 	}
+	if why := r.totalBudgetReason(id); why != "" {
+		return fmt.Errorf("%w: %s", ErrRefused, why)
+	}
 	if why := r.runCapBlock(); why != "" {
 		return fmt.Errorf("%w: %s", ErrRefused, why)
 	}
@@ -184,11 +187,66 @@ func (r *Runner) EvalGate(run *Run) *GateRecord {
 	return rec
 }
 
-// evalJudge starts the judge of a judge-only eval run once CI has finished, green or red.
-func (r *Runner) evalJudge(run *Run) {
-	if err := r.StartJudge(run); err != nil {
-		r.fail(run, "the judge did not start: "+err.Error())
+// judgeOnly reports a judge-only eval run: it has no task session, so red CI or a conflict goes to the judge.
+func judgeOnly(run *Run) bool { return run.Eval && run.EvalMode == EvalJudgeOnly }
+
+// evalJudgeRedCI starts the judge of a judge-only eval run on a red CI result, with that result in its packet.
+func (r *Runner) evalJudgeRedCI(run *Run, none bool, failed []string, rows []map[string]any, conflict bool) {
+	names := failed
+	if !none {
+		names = make([]string, len(rows))
+		for i, c := range rows {
+			names[i] = checkName(c)
+		}
 	}
+	list := or(strings.Join(names, ", "), "no failed job named")
+	note := fmt.Sprintf("RED on head %.12s: failed checks: %s", run.Head, list)
+	if c := run.LocalCI; none && c != nil {
+		note = fmt.Sprintf("RED: no PR checks (ci_gate none); the project gate_cmd exited %d on head %.12s (%s)", c.RC, c.Head, list)
+	}
+	if conflict {
+		note += fmt.Sprintf("; the PR is also CONFLICTING with %s, so it cannot merge as it stands", run.Base)
+	}
+	run.CINote = note
+	if run.CI == nil || run.CI.Red != list { // a judge start retried next pass counts the red result once
+		if run.CI != nil {
+			run.CI.Red = list
+		}
+		run.CIRounds++
+		// no ci.red event: the waste report would count the eval's red CI as churn of the real task
+		run.History = append(run.History, fmt.Sprintf("round %d: CI red (%s)", run.Round, list))
+		if conflict {
+			run.History = append(run.History, fmt.Sprintf("round %d: the PR conflicts with %s", run.Round, run.Base))
+		}
+	}
+	r.evalJudge(run)
+}
+
+// evalJudgeConflict starts the judge of a judge-only eval run whose PR conflicts with its base, with the conflict and
+// the finished (or timed-out) CI state of the head in its packet.
+func (r *Runner) evalJudgeConflict(run *Run, ci string) {
+	note := fmt.Sprintf("the PR is CONFLICTING with %s on head %.12s, so it cannot merge as it stands; CI: %s", run.Base, run.Head, ci)
+	if run.CINote != note {
+		run.History = append(run.History, fmt.Sprintf("round %d: the PR conflicts with %s", run.Round, run.Base))
+		run.CINote = note
+	}
+	r.evalJudge(run)
+}
+
+// evalHeadMoved fails a judge-only eval run whose PR head is not the head its eval gate passed: the gate record and
+// the judge would read different code.
+func (r *Runner) evalHeadMoved(run *Run, head string) bool {
+	if run.LastGate == nil || run.LastGate.Head == "" || run.LastGate.Head == head {
+		return false
+	}
+	r.fail(run, fmt.Sprintf("eval PR head moved after the gate (%.12s, gated %.12s): the judge does not read an ungated head", head, run.LastGate.Head))
+	return true
+}
+
+// evalJudge starts the judge of a judge-only eval run once CI has finished, green or red, through startJudge, so a
+// clone-mode run waits for its machine and retries a failed start like the green path.
+func (r *Runner) evalJudge(run *Run) {
+	r.startJudge(run)
 }
 
 // evalFinish ends an eval run after its first verdict (or a failure): sessions closed, costs recorded, one eval.done
@@ -217,6 +275,9 @@ func (r *Runner) evalFinish(run *Run, state, outcome string) {
 		}
 	}
 	_ = r.Log.Emit("eval.done", run, Event{Data: data})
+	if budgetFailed(run) {
+		return
+	} // preserve PR, branch, evidence and blocked status for the owner
 	_ = r.Store.TaskStatus(run.Task, "cancelled", "")
 	if run.EvalMode == EvalJudgeOnly {
 		_ = os.RemoveAll(filepath.Join(run.Worktree, ".hivemill"))

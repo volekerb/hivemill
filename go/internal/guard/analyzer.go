@@ -50,6 +50,10 @@ type Analyzer struct {
 	ranFactory       bool
 	scrubWithFactory string
 	pipeSrc          string // set in script() for echo|printf|cat pipe literals (T-0882)
+
+	downloadScans     map[string]downloadScan // T-2527: the last substDownloads result of each download tool
+	downloadScanCount int                     // how many texts substDownloads scanned
+	downloadRawCount  int                     // how many times persistDownload judged the names of a scan
 }
 
 // NewAnalyzer is a port of Analyzer.__init__.
@@ -341,6 +345,7 @@ func (a *Analyzer) script(text string, depth int) error {
 	if err != nil {
 		return err
 	}
+	toks = splitCloseRedirect(toks, pwords)
 	subs, err := ExtractSubs(text)
 	if err != nil {
 		return err
@@ -359,6 +364,8 @@ func (a *Analyzer) script(text string, depth int) error {
 	}
 	var reds []red
 	hds := map[int][]string{} // T-0882: heredoc bodies join the here-string stdin channel
+	trail := map[int]byte{}   // T-2493: subshell / process-substitution parens, by the command each piece ended
+	procIn := map[int]bool{}  // T-2493: commands whose stdin is `< <(…)`
 	slotPop := 0
 	var stack []pcmd
 	assignOrReserved := func(w string) bool { return IsAssign(w) || in(Reserved, w) }
@@ -412,6 +419,9 @@ func (a *Analyzer) script(text string, depth int) error {
 			continue
 		}
 		if (strings.Contains(tok, "<") || strings.Contains(tok, ">")) && !strings.Contains(tok, "(") {
+			if tok == "<" && hasNxt && strings.HasPrefix(nxt, "<(") {
+				procIn[len(cmds)] = true
+			}
 			if hasNxt && !IsPunct(nxt) {
 				if tok == "<<<" {
 					hs = append(hs[:len(hs):len(hs)], nxt)
@@ -456,6 +466,14 @@ func (a *Analyzer) script(text string, depth int) error {
 				default:
 					cmds = append(cmds, pcmd{cur, piped, hs})
 					cur, piped, hs = nil, strings.Contains(piece, "|"), nil
+					switch {
+					case piece == "(" && (strings.Contains(tok, "<") || strings.Contains(tok, ">")):
+						trail[len(cmds)-1] = parenProc
+					case piece == "(":
+						trail[len(cmds)-1] = parenSub
+					case piece == ")":
+						trail[len(cmds)-1] = parenEnd
+					}
 				}
 				dollar = false
 			}
@@ -469,6 +487,34 @@ func (a *Analyzer) script(text string, depth int) error {
 		cur, piped, hs = top.words, top.piped, top.hs
 	}
 	cmds = append(cmds, pcmd{cur, piped, hs})
+	// pipeSrcFor is the echo|printf literal or cat heredoc text piped into cmds[n], skipping tee/cat links.
+	pipeSrcFor := func(n int) string {
+		k := n - 1
+		for k > 0 && cmds[k].piped && len(cmds[k].words) > 0 {
+			b := pyBasename(cmds[k].words[0])
+			if b != "tee" && b != "cat" {
+				break
+			}
+			k--
+		}
+		var prev []string
+		if cmds[n].piped && k >= 0 && k < len(cmds) {
+			prev = cmds[k].words
+		}
+		pipeSrc := ""
+		if len(prev) > 0 {
+			base := pyBasename(prev[0])
+			if base == "echo" || base == "printf" {
+				pipeSrc = strings.Join(prev[1:], " ")
+			}
+			if base == "cat" && (len(hds[k]) > 0 || len(cmds[k].hs) > 0) {
+				parts := append(append([]string{}, hds[k]...), cmds[k].hs...)
+				pipeSrc = strings.Join(parts, "\n")
+			}
+		}
+		return pipeSrc
+	}
+	groups := groupStdin(cmds, trail, procIn, hds, pipeSrcFor)
 	for n, c := range cmds {
 		if !a.HQ {
 			for _, r := range reds {
@@ -485,32 +531,17 @@ func (a *Analyzer) script(text string, depth int) error {
 				}
 			}
 		}
-		k := n - 1
-		for k > 0 && cmds[k].piped && len(cmds[k].words) > 0 {
-			b := pyBasename(cmds[k].words[0])
-			if b != "tee" && b != "cat" {
-				break
-			}
-			k--
-		}
-		var prev []string
-		if c.piped && k >= 0 && k < len(cmds) {
-			prev = cmds[k].words
-		}
-		pipeSrc := ""
-		if len(prev) > 0 {
-			base := pyBasename(prev[0])
-			if base == "echo" || base == "printf" {
-				pipeSrc = strings.Join(prev[1:], " ")
-			}
-			if base == "cat" && (len(hds[k]) > 0 || len(cmds[k].hs) > 0) {
-				parts := append(append([]string{}, hds[k]...), cmds[k].hs...)
-				pipeSrc = strings.Join(parts, "\n")
-			}
-		}
+		pipeSrc := pipeSrcFor(n)
 		a.pipeSrc = pipeSrc
 		stdinHS := append(append([]string{}, c.hs...), hds[n]...)
-		chin := &stdinChannel{piped: c.piped, hs: stdinHS, pipe: pipeSrc}
+		chin := &stdinChannel{piped: c.piped, hs: stdinHS, pipe: pipeSrc, proc: procIn[n]}
+		if g := groups[n]; g != nil { // T-2493: the stdin of an enclosing group is scanned too
+			chin.hs = append(chin.hs, g.texts...)
+			chin.group = g.texts
+			// an inherited process substitution is kept even when the command has stdin of its own: fd numbers,
+			// dups and stdin aliases make "its own stdin wins" unprovable here, so this fails closed
+			chin.proc = chin.proc || g.proc
+		}
 		if err := a.soft(a.cmd(c.words, depth, c.piped, false, c.hs, nil, chin)); err != nil {
 			return err
 		}

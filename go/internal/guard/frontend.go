@@ -61,7 +61,7 @@ var (
 	ScrubVars       = set("FACTORY_ROLE", "HERDR_PANE_ID")
 	IdentVars       = []string{"FACTORY_AGENT", "FACTORY_ROLE", "HERDR_PANE_ID"}
 	FactoryNames    = []string{"factory", "factory_cli.py", "factory_cli"}
-	PersistNames    = []string{".gitconfig", ".bashrc", ".zshrc", ".zshenv", ".profile", ".bash_profile", ".zprofile"}
+	PersistNames    = []string{".gitconfig", ".bashrc", ".zshrc", ".zshenv", ".profile", ".bash_profile", ".zprofile", ".bash_login", ".zlogin", ".zlogout"}
 	CfgWriters      = set("touch", "mkdir", "rmdir", "rm", "unlink", "shred", "truncate", "mv", "ln", "cp", "install", "tee",
 		"chmod", "chown", "chgrp", "chattr", "setfacl", "rsync", "dd", "patch", "mkfifo", "mknod")
 	CfgRemovers     = set("rm", "rmdir", "unlink", "shred")
@@ -551,6 +551,7 @@ func Preprocess(cmd string, foldTicks bool, bodies *[]Heredoc, slots *[]HeredocS
 	}
 	var pending []pend
 	lineStart := 0
+	arithEnd := -1 // T-2493: end of a same-line $(( … )): a << inside is a shift, not a heredoc
 	lastEndsWith := func(set string) bool {
 		if len(out) == 0 {
 			return true
@@ -617,7 +618,15 @@ func Preprocess(cmd string, foldTicks bool, bodies *[]Heredoc, slots *[]HeredocS
 			}
 			continue
 		}
+		if c == '$' && i >= arithEnd && strings.HasPrefix(cmd[i:], "$((") {
+			arithEnd = arithClose(cmd, i+3)
+		}
 		if c == '<' && strings.HasPrefix(cmd[i:], "<<") && !strings.HasPrefix(cmd[i:], "<<<") {
+			if i < arithEnd { // a shift: no slot, no body, and no << token for script() to pop a slot with
+				out = append(out, " + ")
+				i += 2
+				continue
+			}
 			if strip, delim, end, quoted, ok := HeredocDelim(cmd, i); ok {
 				slotIdx := -1
 				if slots != nil {
@@ -696,6 +705,34 @@ func Preprocess(cmd string, foldTicks bool, bodies *[]Heredoc, slots *[]HeredocS
 		return "", nil, blockf("unbalanced quote")
 	}
 	return strings.Join(out, ""), extras, nil
+}
+
+// arithClose is the index after the `))` that closes a `$((` whose body starts at i, when that `))` is on the same
+// line and nothing in between is quoted, escaped or substituted; otherwise -1 (the text is read as before).
+func arithClose(cmd string, i int) int {
+	depth := 0
+	for j := i; j < len(cmd); j++ {
+		switch cmd[j] {
+		case '\n', '\'', '"', '`', '\\':
+			return -1
+		case '$': // a bare $x is fine; a $( substitution may hold its own quotes and parens
+			if j+1 < len(cmd) && cmd[j+1] == '(' {
+				return -1
+			}
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+				continue
+			}
+			if j+1 < len(cmd) && cmd[j+1] == ')' {
+				return j + 2
+			}
+			return -1
+		}
+	}
+	return -1
 }
 
 // classifyHeredoc is the tail of the heredoc loop in worker-guard.py:preprocess: which extras a body becomes.

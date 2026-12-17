@@ -54,6 +54,118 @@ func sharedRequest(r *Runner, run *Run, head, cmd string) error {
 	return err
 }
 
+// A disconnected start can leave the wrapper running after the caller lost its reply.
+// Inject failures at the checkout, launch and receipt boundaries without touching a worker.
+func TestCIStartUnknownNotRelaunched(t *testing.T) {
+	for _, stage := range []string{"checkout", "verify", "lost reply", "invalid pid", "receipt save"} {
+		t.Run(stage, func(t *testing.T) {
+			r, _ := testRunner(t, "")
+			if err := r.Store.SetCfg("session_machines", "w1"); err != nil {
+				t.Fatal(err)
+			}
+			run := sharedRun(r, "T-0001", t.TempDir())
+			wantState, wantStarts := "launch unknown", 1
+			if stage == "checkout" || stage == "verify" {
+				wantState, wantStarts = "preparing", 0
+			}
+			checkouts, starts, cleanups := 0, 0, 0
+			r.SSH = func(machine, stdin string, d time.Duration, script string) (int, string, string) {
+				switch {
+				case strings.Contains(script, "worktree add"):
+					checkouts++
+					if stage == "checkout" {
+						return 124, "", "checkout timeout"
+					}
+				case strings.Contains(script, "rev-parse HEAD"):
+					if stage == "verify" {
+						return 124, "", "head timeout"
+					}
+					return 0, headA, ""
+				case strings.Contains(script, "hivemill-localci"):
+					starts++
+					switch stage {
+					case "lost reply":
+						return sshFailed, "", "lost reply"
+					case "invalid pid":
+						return 0, "0", ""
+					case "receipt save":
+						// Crash window between receiving a PID and durably recording it.
+						tmp := filepath.Join(r.ciJobDir(), theJob(t, r, run.Task).key()+".json.tmp")
+						if err := os.Mkdir(tmp, 0o700); err != nil && !os.IsExist(err) {
+							t.Fatal(err)
+						}
+						return 0, "42", ""
+					}
+				case strings.Contains(script, "worktree remove") || strings.Contains(script, "rm -rf") || strings.Contains(script, "kill -KILL"):
+					if checkouts > 0 {
+						cleanups++
+					}
+				case strings.Contains(script, "echo gone"):
+					return 0, "gone", ""
+				}
+				return 0, "", ""
+			}
+			if err := sharedRequest(r, run, headA, "true"); !errors.Is(err, errLocalCIRunning) {
+				t.Errorf("expected a pending check, got %v", err)
+			}
+			if stage == "receipt save" {
+				if err := os.Remove(filepath.Join(r.ciJobDir(), (&ciJob{Task: run.Task, Head: headA}).key()+".json.tmp")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r = restarted(r)
+			for range 3 {
+				schedule(r)
+			}
+			if err := sharedRequest(r, run, headA, "true"); !errors.Is(err, errLocalCIRunning) || run.LocalCI != nil {
+				t.Errorf("unproven result: err=%v localCI=%+v", err, run.LocalCI)
+			}
+			j := theJob(t, r, run.Task)
+			if j.Machine != "w1" || j.StartLost != (wantStarts == 1) || j.Started.IsZero() != (wantStarts == 0) || j.Failed != "" {
+				t.Errorf("incorrect launch record: %+v", j)
+			}
+			if q := strings.Join(r.CIQueue(time.Now()), " "); !strings.Contains(q, wantState) || !strings.Contains(q, "verify") {
+				t.Errorf("queue missing state or next action: %s", q)
+			}
+			if events := mainEvents(t, r, "ci_gate.start_held"); len(events) != 1 || events[0].Data["state"] != wantState {
+				t.Errorf("want one transition, got %+v", events)
+			}
+			if r.dropCIJob(j) || len(r.ciJobs()) != 1 || checkouts != 1 || starts != wantStarts || cleanups != 0 {
+				t.Errorf("checkouts=%d starts=%d cleanups=%d jobs=%d", checkouts, starts, cleanups, len(r.ciJobs()))
+			}
+		})
+	}
+}
+
+func TestCIStartLostStopsMachineForPass(t *testing.T) {
+	r, _ := testRunner(t, "")
+	if err := r.Store.SetCfg("local_ci_jobs", "2"); err != nil {
+		t.Fatal(err)
+	}
+	for rank, task := range []string{"T-0001", "T-0002"} {
+		j := &ciJob{Task: task, Head: headA, Rank: rank, Order: time.Now(), Machine: "w1",
+			Dir: t.TempDir(), RDir: t.TempDir(), Checkout: t.TempDir(), Clone: t.TempDir()}
+		if err := r.saveCIJob(j); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lost := false
+	r.SSH = func(machine, stdin string, d time.Duration, script string) (int, string, string) {
+		if lost {
+			t.Fatal("contacted the disconnected machine again in the same pass")
+		}
+		if strings.Contains(script, "worktree add") {
+			lost = true
+			return sshFailed, "", "disconnected"
+		}
+		return 0, "", ""
+	}
+	schedule(r)
+	if !theJob(t, r, "T-0001").Preparing || !strings.HasPrefix(theJob(t, r, "T-0002").Reason, "machine down: ") {
+		t.Fatalf("unexpected queue: %v", r.CIQueue(time.Now()))
+	}
+}
+
 func TestCIJobPlacedOnSharedSessionMachine(t *testing.T) {
 	r, m, repo, head := sharedCI(t)
 	run := sharedRun(r, "T-0001", repo)
@@ -140,7 +252,15 @@ func TestCIJobSharedMachineFallbackAndRequeue(t *testing.T) {
 	if j.Machine != "w1" {
 		t.Fatalf("job %+v", j)
 	}
-	_ = syscall.Kill(-j.PID, syscall.SIGKILL) // lost without a result
+	// The SSH reply can precede setsid. Inject a real loss only once the
+	// wrapper owns its group, otherwise the signal can miss the job entirely.
+	waitFor(t, "the wrapper process group", func() bool {
+		pg, err := syscall.Getpgid(j.PID)
+		return err == nil && pg == j.PID
+	})
+	if err := syscall.Kill(-j.PID, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
 	waitFor(t, "the job to be gone", func() bool { st, _, _ := r.ciJobState(j); return st == jobGone })
 	schedule(r)
 	j = theJob(t, r, "T-0002")

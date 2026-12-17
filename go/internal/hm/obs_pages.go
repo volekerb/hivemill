@@ -92,6 +92,9 @@ func flowOf(t *ObsTask, now time.Time) FlowTask {
 		open = time.Time{}
 	}
 	walk := stageSpans(steps, ts, "", open, nil)
+	if t.live != nil {
+		walk.applyCurrent(t.live, now)
+	}
 	for st, sec := range stageSeconds(walk.Spans) {
 		f.Seconds[flowStage(st)] += sec
 	}
@@ -108,8 +111,13 @@ func flowOf(t *ObsTask, now time.Time) FlowTask {
 			f.WorkingSec = int64(num(e.Data["minutes"]))*60 + max(0, int64(now.Sub(evTime(e)).Seconds()))
 		}
 	}
+	if t.live != nil && walk.Stage != "build" && walk.Stage != "gate" {
+		f.LongPct, f.WorkingSec, f.LimitSec = 0, 0, 0
+	}
 	if walk.Stage == "" || t.Terminal != "" {
 		f.LongPct, f.WorkingSec, f.LimitSec = 0, 0, 0
+	} else if walk.Since.IsZero() {
+		f.Stage = flowStage(walk.Stage)
 	} else {
 		f.Stage, f.Since = flowStage(walk.Stage), walk.Since.UTC().Format(time.RFC3339)
 		if now.After(walk.Since) {
@@ -696,7 +704,7 @@ func (p *NowPage) NoMachineEvents() bool {
 
 // BuildNow is the Now page for one project (empty = all). asks are this machine's open asks (local, when ok).
 func (o *Obs) BuildNow(days int, project, me string, asks map[string]int, ok bool, srcs []ObsSource) *NowPage {
-	p := &NowPage{AsksLocal: ok}
+	p := &NowPage{AsksLocal: ok, Running: []NowRun{}, Held: []NowRun{}}
 	keys := make([]string, 0, len(o.Tasks))
 	for k := range o.Tasks {
 		keys = append(keys, k)
@@ -810,19 +818,17 @@ func obsFreshness(ts string, now time.Time) (string, bool) {
 // proofTime fills each machine's gate proofs since from: data.machine of gate.proof_run, "local" being the writer.
 func (o *Obs) proofTime(rows []sourceLine, from time.Time) {
 	runs, secs := map[string]int{}, map[string]float64{}
-	for _, t := range o.Tasks {
-		for _, e := range t.Events {
-			if e.Event != "gate.proof_run" || !evTime(e).After(from) {
-				continue
-			}
-			m, _ := e.Data["machine"].(string)
-			if m == "" || m == localMachine {
-				m = t.Origin // e.Machine is the run's placement, not where the proof ran
-			}
-			s, _ := e.Data["seconds"].(float64)
-			runs[m]++
-			secs[m] += s
+	for _, e := range o.proofs {
+		if !evTime(e).After(from) {
+			continue
 		}
+		m, _ := e.Data["machine"].(string)
+		if m == "" || m == localMachine {
+			m = e.Machine
+		}
+		s, _ := e.Data["seconds"].(float64)
+		runs[m]++
+		secs[m] += s
 	}
 	for i := range rows {
 		rows[i].Proofs, rows[i].ProofMin = runs[rows[i].Machine], round2(secs[rows[i].Machine]/60)

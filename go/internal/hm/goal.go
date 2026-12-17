@@ -34,6 +34,11 @@ func (r *Runner) goalPrompt(harness string, run *Run, t *Task, kickoff string) s
 		"and the PR is open, or stop after %d turns.\n", cfgInt(r.Store, "task_goal_turns"))
 	var list strings.Builder
 	for _, c := range Criteria(t.Acceptance) {
+		if c.RunnerOnly {
+			// A session cannot wait on a gate that starts only when it stops.
+			head = fmt.Sprintf("Every worker-owned acceptance criterion below passes, the branch is pushed and the PR is open, or stop after %d turns. Leave [runner] proofs to the gate after stopping.\n", cfgInt(r.Store, "task_goal_turns"))
+			continue
+		}
 		fmt.Fprintf(&list, "%d. %s\n", c.ID, c.Text)
 	}
 	cond := head + list.String() + goalExits

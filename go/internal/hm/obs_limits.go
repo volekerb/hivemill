@@ -49,6 +49,7 @@ var limitDefs = []struct {
 	defs     []limitDef
 }{
 	{"money", "Money", []limitDef{
+		{totalBudgetKey, "Combined cost cap per task", "All coding, review and judge sessions across attempts. At the limit the runner stops the task and refuses further sessions.", "$"},
 		{"task_budget_usd", "Cost cap per task", "A task whose coding sessions cost more is stopped and fails. Judge sessions have their own cap.", "$"},
 		{"budget_warn_pct", "Budget warnings", "Parts of the task cap at which the task session is told to push and open its PR, then to wrap up. Each is sent once per run.", "%"},
 		{"retry_min_headroom_pct", "Budget left for a retry", "A task with less of its cap left is not retried until its budget is raised.", "%"},

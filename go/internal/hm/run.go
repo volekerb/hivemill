@@ -53,6 +53,8 @@ type Runner struct {
 	Poll       time.Duration
 	// ReadyWait bounds the wait for a new session's TUI (0 = 90 s).
 	ReadyWait time.Duration
+	// AnswerWait bounds how long recording an answer waits for a running merge call of its task (0 = 2 min).
+	AnswerWait time.Duration
 	// OwnerWords is the owner's quote a boss command carries (--owner-words), checked by AcceptOwnerWords: with it the
 	// command acts with the owner's authority. OwnerWordsSHA is the sha256 of the prompt it was found in.
 	OwnerWords, OwnerWordsSHA string
@@ -89,8 +91,9 @@ type Runner struct {
 	// DiskFree is (total, available) bytes of a path's filesystem; nil = statfs. Tests replace it.
 	DiskFree func(path string) (uint64, uint64, error)
 	// TmpRoots are the temp directories clean looks into; nil = os.TempDir, /tmp and /var/tmp (and /private/tmp on darwin). Tests replace them.
-	TmpRoots []string
-	SysTmp   []string // the system temp directories, used when TmpRoots is nil; nil = systemTmp. Tests replace them.
+	TmpRoots   []string
+	scratchEnv func() ([]string, string) // override the process environment scan in cleanup tests
+	SysTmp     []string                  // the system temp directories, used when TmpRoots is nil; nil = systemTmp. Tests replace them.
 }
 
 // NewRunner opens the factory DB of the environment.
@@ -422,6 +425,10 @@ func (r *Runner) Start(id string) error {
 	} else {
 		pl = r.PickMachine()
 	}
+	// Even when no listed machine qualifies, the local fallback must be usable.
+	if why := r.failedClaudeAuth(pl.Machine); why != "" {
+		return fmt.Errorf("%w: %s", ErrRefused, why)
+	}
 	wt, err := r.Clone(t, branch)
 	if err != nil {
 		return err
@@ -448,13 +455,6 @@ func (r *Runner) Start(id string) error {
 		return fmt.Errorf("%w: memory: %d MB available, floor %d MB, and no session machine took it (%s)", ErrRefused, caps.MemMB,
 			caps.MemMin, strings.Join(pl.Skipped, "; "))
 	}
-	// A reused clone may hold the review files of an earlier run of this task: they would make the gate treat the new
-	// session's first mid-work stop as a gate attempt, and they describe another head. An old blocked.md would end its /goal.
-	for _, f := range []string{"findings.json", "evidence.json", "blocked.md", "status.json"} {
-		if mirror == "" { // remoteWorktree removed them in a remote worktree
-			_ = os.Remove(filepath.Join(wt, ".hivemill", f))
-		}
-	}
 	// The worker guard (unchanged) lets a pane push only HEAD:factory/<task> for FACTORY_AGENT
 	// claude-coder-t-NNNN(-aN); the lane's own suffix -a7 keeps the name apart from old-pipeline coders.
 	name := "claude-coder-" + strings.ToLower(id) + "-a7"
@@ -475,6 +475,19 @@ func (r *Runner) Start(id string) error {
 			run.NotRunReturns = old.NotRunReturns
 			run.GuardBlocks, run.LastBlock, run.Resumes = old.GuardBlocks, old.LastBlock, old.Resumes
 			run.LastGuardText, run.LastGuardBlock = old.LastGuardText, old.LastGuardBlock
+		}
+	}
+	// Check the final placement, including the local fallback after a clone
+	// failure. A login refusal leaves the task and any retry mark untouched.
+	checked, err := r.prepareLaunch(run, r.taskLaunch(run))
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrRefused, err)
+	}
+	// A reused clone may hold the review files of an earlier run of this task: they would make the gate treat the new
+	// session's first mid-work stop as a gate attempt, and they describe another head. An old blocked.md would end its /goal.
+	for _, f := range []string{"findings.json", "evidence.json", "blocked.md", "status.json"} {
+		if mirror == "" { // remoteWorktree removed them in a remote worktree
+			_ = os.Remove(filepath.Join(wt, ".hivemill", f))
 		}
 	}
 	if err := r.saveStarted(run, t); err != nil {
@@ -513,7 +526,7 @@ func (r *Runner) Start(id string) error {
 			kick = retryBrief(m.N+1, old, branch, pr, m.Note) + kick
 		}
 	}
-	if err := r.launchTask(run, r.goalPrompt(Harness, run, t, kick)); err != nil {
+	if err := r.launchCheckedTask(run, checked, r.goalPrompt(Harness, run, t, kick)); err != nil {
 		return err
 	}
 	r.printf("RUN %s: %s (%s, effort %s%s) in %s on %s\n", id, name, model, effort, riskNote(risky, why), run.Worktree,
@@ -565,10 +578,22 @@ func (r *Runner) taskEnv(run *Run) map[string]string {
 	return env
 }
 
-// launchTask starts the task session of a run in its clone, with the noreply identity and the scrub terms.
+func (r *Runner) taskLaunch(run *Run) Launch {
+	return Launch{Role: "task", Name: run.Agent, Cwd: run.Worktree, Model: run.Model, Effort: run.Effort,
+		PromptFile: filepath.Join(r.Env.Home, "roles", "hivemill", "task.md"), Env: r.taskEnv(run), Machine: run.Machine}
+}
+
+// launchTask starts a task whose run is already recorded, such as an evaluation.
 func (r *Runner) launchTask(run *Run, kickoff string) error {
-	name, wt, model, effort := run.Agent, run.Worktree, run.Model, run.Effort
-	env := r.taskEnv(run)
+	checked, err := r.prepareLaunch(run, r.taskLaunch(run))
+	if err != nil {
+		return r.taskLaunchFailed(run, err)
+	}
+	return r.launchCheckedTask(run, checked, kickoff)
+}
+
+func (r *Runner) launchCheckedTask(run *Run, checked *checkedLaunch, kickoff string) error {
+	name := run.Agent
 	if list, ok := Terminals(r.Tools); ok && alive(list, true, name) {
 		r.Close(name) // a session left open by an earlier FAIL; its transcript stays resumable by session id
 	}
@@ -579,16 +604,23 @@ func (r *Runner) launchTask(run *Run, kickoff string) error {
 		}
 		_ = touchGroups(file) // never truncated: groups of an earlier round not reaped yet stay
 	}
-	_, err := r.StartSession(run, Launch{Role: "task", Name: name, Cwd: wt, Model: model, Effort: effort,
-		PromptFile: filepath.Join(r.Env.Home, "roles", "hivemill", "task.md"), Kickoff: kickoff, Env: env, Machine: run.Machine})
-	if err != nil {
-		if !r.requeueUnchecked(run, err, "") {
-			r.fail(run, "the session did not start: "+err.Error())
-			_ = r.Store.PutRun(run)
-		}
-		return err
+	checked.Kickoff = kickoff
+	if _, err := r.startSession(run, checked); err != nil {
+		return r.taskLaunchFailed(run, err)
 	}
 	return nil
+}
+
+func (r *Runner) taskLaunchFailed(run *Run, err error) error {
+	if stop, ok := err.(totalBudgetStop); ok {
+		r.fail(run, string(stop))
+		return err
+	}
+	if !r.requeueUnchecked(run, err, "") {
+		r.fail(run, "the session did not start: "+err.Error())
+		_ = r.Store.PutRun(run)
+	}
+	return err
 }
 
 // kickoffEnd is the last line of a kickoff.
@@ -596,14 +628,21 @@ func kickoffEnd(run *Run) string {
 	return fmt.Sprintf("\nBranch %s, base %s. Follow your role steps: push, open the PR and stop; the runner watches CI.", run.Branch, run.Base)
 }
 
+const runnerProofNote = "\nThe factory gate owns all [runner] proofs. Do not run these commands or claim results. In the PR acceptance walk write 'Criterion N: runner proof pending' with its number. Omit those IDs from .hivemill/evidence.json. If all are [runner], no evidence file is needed. The gate runs them on the pushed head.\n"
+
 // Kickoff is the first message of a task session: the task itself, so the session needs no lookup.
 func Kickoff(run *Run, t *Task) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "You are `%s`, the factory task. Your task is %s: %s.\n\nSpec:\n%s\n\nAcceptance criteria (number. criterion, then its proof):\n",
 		run.Agent, t.ID, t.Title, strings.TrimSpace(t.Spec))
+	hasRunner := false
 	for _, c := range Criteria(t.Acceptance) {
+		hasRunner = hasRunner || c.RunnerOnly
 		// The whole criterion text, not only its proof: the text says what the proof must show (fixtures, exact strings).
 		fmt.Fprintf(&b, "%d. %s\n", c.ID, c.Text)
+	}
+	if hasRunner {
+		b.WriteString(runnerProofNote)
 	}
 	b.WriteString(uiSkillNote(t))
 	if run.WorkflowAgents > 0 {
@@ -812,6 +851,9 @@ func (r *Runner) resumeAs(run *Run, kind, text string) {
 	if r.mergedNoRound(run) {
 		return
 	}
+	if r.stopTotalBudget(run) {
+		return
+	}
 	// The last round's findings describe an older head: keep them as findings-rN.json, so the new round's mid-work stops
 	// are deferred until the session writes fresh findings.
 	if run.Worktree != "" {
@@ -833,6 +875,14 @@ func (r *Runner) resumeAs(run *Run, kind, text string) {
 		run.RescuedHead = run.Head
 	}
 	_ = r.Store.TaskStatus(run.Task, "in_progress", "")
+	if t, err := r.Store.Task(run.Task); err == nil {
+		for _, c := range Criteria(t.Acceptance) {
+			if c.RunnerOnly {
+				text += runnerProofNote
+				break
+			}
+		}
+	}
 	text += r.writeStatus(run, "", nil)
 	send := r.Prompt
 	list, listed := Terminals(r.Tools)
@@ -842,6 +892,10 @@ func (r *Runner) resumeAs(run *Run, kind, text string) {
 		send = func(name, text string) error { return r.resumeSession(run, name, text) }
 	}
 	if err := send(run.Agent, text); err != nil {
+		if stop, ok := err.(totalBudgetStop); ok {
+			r.fail(run, string(stop))
+			return
+		}
 		if !r.requeueUnchecked(run, err, text) {
 			r.fail(run, "cannot reach the task session: "+err.Error())
 		}
@@ -1095,8 +1149,8 @@ func (r *Runner) Advance(task string, list []Terminal, listed bool) (string, err
 		}
 		_ = r.Store.PutRun(run)
 	}()
-	if Active(run.State) {
-		r.syncActiveTranscripts(run) // before overBudget here and the day and week caps read costs later in the pass
+	if run.State == Merging { // no budget stop here, still refresh for day and week caps
+		r.syncActiveTranscripts(run)
 	}
 	if Active(run.State) && run.State != Merging && r.overBudget(run) {
 		return run.State, nil
@@ -1168,13 +1222,24 @@ func (r *Runner) gated(run *Run) {
 	case run.LocalCI.blocked(pr.HeadRefOid) && r.ciNone(run.Project): // before the conflict resume: no session is sent back to this head
 		run.Head = pr.HeadRefOid
 		r.holdGateTimeout(run)
-	case pr.Mergeable == "CONFLICTING":
+	case pr.Mergeable == "CONFLICTING" && !judgeOnly(run): // a judge-only eval has no session: CI is read below
 		run.History = append(run.History, fmt.Sprintf("round %d: the PR conflicts with %s", run.Round, run.Base))
 		r.resume(run, fmt.Sprintf("Your PR conflicts with %s. Run `git fetch origin && git merge origin/%s`, resolve, re-run the "+
 			"affected tests, %s.", run.Base, run.Base, pushAndStop))
 	default:
+		if judgeOnly(run) && r.evalHeadMoved(run, pr.HeadRefOid) {
+			return
+		}
 		run.Head, run.MergeHold = pr.HeadRefOid, ""
 		r.ciPolled(run, now)
+		// only a judge-only eval gets here with a conflict; an UNKNOWN read while GitHub recomputes keeps the last one
+		conflict := pr.Mergeable == "CONFLICTING" || pr.Mergeable != "MERGEABLE" && run.CI.Conflict != 0
+		switch {
+		case pr.Mergeable == "MERGEABLE":
+			run.CI.Conflict = 0
+		case conflict && run.CI.Conflict == 0:
+			run.CI.Conflict = now.Unix()
+		}
 		if r.regateMovedHead(run, pr.HeadRefOid, now) {
 			return
 		}
@@ -1190,6 +1255,7 @@ func (r *Runner) gated(run *Run) {
 		var verdict string
 		var failed []string       // ci_gate none: what failed in gate_cmd
 		var rows []map[string]any // PR checks: the failed rows, for their logs
+		unsettled := false        // PR checks: green, held as pending until it settles
 		none, err := r.ciMode(run.Project)
 		if err != nil {
 			run.MergeHold = err.Error()
@@ -1217,13 +1283,22 @@ func (r *Runner) gated(run *Run) {
 				run.CI.Green = now.Unix()
 			}
 			if verdict == "green" && !r.ciSettled(run, pr.Checks, now) {
-				verdict = "pending"
+				verdict, unsettled = "pending", true
 			}
+		}
+		if judgeOnly(run) && !conflict && pr.Mergeable != "MERGEABLE" && verdict != "pending" {
+			run.MergeHold = "the judge waits for GitHub to compute whether the PR can merge (mergeable " + or(pr.Mergeable, "empty") + ")"
+			r.ciOverdue(run, now)
+			return
 		}
 		switch verdict {
 		case "red":
 			if !none && r.flakyRerun(run, pr.HeadRefOid, rows) {
 				run.MergeHold = "re-running failed jobs that passed on " + run.Base + " in the last 24 h"
+				return
+			}
+			if judgeOnly(run) { // no session to send back: the judge reads the red CI
+				r.evalJudgeRedCI(run, none, failed, rows, conflict)
 				return
 			}
 			if run.Machine != "" && machineDown(r.Tools, run.Machine) {
@@ -1237,7 +1312,23 @@ func (r *Runner) gated(run *Run) {
 				r.ciRed(run, rows)
 			}
 		case "green":
+			if conflict { // evalJudgeConflict replaces any red note and dedups on it
+				r.evalJudgeConflict(run, "green")
+				return
+			}
+			run.CINote = "" // a red or conflict note from a held judge start no longer holds
 			r.startJudge(run)
+		case "pending":
+			// a conflicting head may never get its PR checks: past ci_timeout_s the judge reads it as it stands
+			if limit := int64(cfgInt(r.Store, "ci_timeout_s")); conflict && !none && now.Unix()-run.CI.Conflict >= limit {
+				state := "pending"
+				if unsettled {
+					state = "green so far, not settled (a required check may be missing)"
+				}
+				r.evalJudgeConflict(run, fmt.Sprintf("%s after %d s (ci_timeout_s)", state, limit))
+				return
+			}
+			fallthrough
 		default:
 			// in a pass, running Actions checks over budget are re-run (trackFlow); the rest alert the owner, and so does
 			// a wait of twice the budget, which a series of short jobs can reach without one job running over it

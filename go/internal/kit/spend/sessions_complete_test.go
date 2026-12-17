@@ -151,3 +151,22 @@ func TestSessionCostsCompleteCancellation(t *testing.T) {
 		t.Fatalf("open error lost: %v", err)
 	}
 }
+
+// Streaming chunks often repeat the same model response with a later output
+// count. A new transcript scan must charge the final count once.
+func TestSessionCostsCompleteReconcilesStreamingUsage(t *testing.T) {
+	root := t.TempDir()
+	q := req{id: "message", model: "claude-sonnet-5-5", at: t0, in: 30, out: 4}
+	early := entry(q)
+	q.out = 24
+	final := entry(q)
+	writeSession(t, root, "project", "coder", early, final, early)
+	writeSession(t, root, "project/coder/subagents", "agent-copy", early)
+	got, err := SessionCostsComplete(context.Background(), root, []string{"coder"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := got["coder"]; b.Requests != 1 || b.Input != 30 || b.Output != 24 {
+		t.Fatalf("stream cost: %+v", b)
+	}
+}
