@@ -48,18 +48,22 @@ var stdinDataModules = set("json", "json.tool", "base64", "gzip", "tokenize", "a
 // debugger mode, preloaded modules or options, a module search path): when the command line or the environment names
 // one of the family's variables, the stdin scan stays.
 var interpStdinEnv = map[string][]string{
-	"python": {"PYTHONINSPECT", "PYTHONSTARTUP", "PYTHONPATH", "PYTHONHOME", "PYTHONUSERBASE"},
-	"perl":   {"PERL5OPT", "PERL5DB", "PERLDB_OPTS", "PERL5LIB", "PERLLIB"},
-	"ruby":   {"RUBYOPT", "RUBYLIB", "JRUBY_OPTS", "JAVA_TOOL_OPTIONS", "JAVA_OPTS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS"},
-	"node":   {"NODE_OPTIONS", "NODE_PATH"},
+	"python": {"PYTHONINSPECT", "PYTHONSTARTUP", "PYTHONPATH", "PYTHONHOME", "PYTHONUSERBASE", "PYTHONWARNINGS",
+		"PYTHON_PRESITE"},
+	"perl": {"PERL5OPT", "PERL5DB", "PERLDB_OPTS", "PERL5LIB", "PERLLIB"},
+	"ruby": {"RUBYOPT", "RUBYLIB", "JRUBY_OPTS", "JAVA_TOOL_OPTIONS", "JAVA_OPTS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS",
+		"RUBYGEMS_GEMDEPS"},
+	"node": {"NODE_OPTIONS", "NODE_PATH"},
 }
 
 // envSourceWords are command words that can set variables the command text does not name (a sourced file, eval, a
-// dynamic export); envSourceText are text forms that can (a startup file, command substitution). Either keeps the
-// stdin scan.
+// dynamic export) or make the interpreter's name run something else (a function, alias or hash entry, a substituting
+// wrapper); envSourceText are text forms that can (a startup file, any expansion, a function definition, a search
+// path). Either keeps the stdin scan.
 var (
-	envSourceWords = set(".", "source", "eval", "export", "declare", "typeset", "readonly", "local", "set")
-	envSourceText  = []string{"BASH_ENV", "ZDOTDIR", "$(", "`", "<(", "ENV="}
+	envSourceWords = set(".", "source", "eval", "export", "declare", "typeset", "readonly", "local", "set", "function",
+		"alias", "hash", "xargs", "enable", "builtin")
+	envSourceText = []string{"BASH_ENV", "ZDOTDIR", "$", "`", "<(", "()", "ENV=", "PATH="}
 )
 
 // attachedCodeFlags are the switches that may come before an attached code letter in one word (perl -neCODE).
@@ -91,6 +95,9 @@ func (a *Analyzer) interpStdinEnvSet(family string) bool {
 	for _, w := range strings.FieldsFunc(t, func(r rune) bool { return strings.ContainsRune(" \t\n;|&()", r) }) {
 		if in(envSourceWords, w) {
 			return true
+		}
+		if k := strings.LastIndexByte(w, '/'); k >= 0 && inlineCodeInterp(w[k+1:]) {
+			return true // an interpreter run by path may be any program planted there
 		}
 	}
 	for _, n := range interpStdinEnv[family] {
@@ -144,6 +151,8 @@ func stdinIsData(family string, rest []string) bool {
 			return false // a preloaded module may read stdin as code
 		case family == "ruby" && strings.HasPrefix(a, "-r"):
 			return false // a required library (debug, irb) may read stdin as code
+		case (family == "perl" || family == "ruby") && strings.HasPrefix(a, "-I"), family == "ruby" && strings.HasPrefix(a, "-C"):
+			return false // a module search path (or directory) ahead of the system one may load a planted file
 		case strings.HasPrefix(a, "--"):
 			if k := strings.IndexByte(a, '='); k > 0 && in(spec.longCode, a[:k]) && k+1 < len(a) {
 				if !attachedCodeIsData(a[k+1:]) {

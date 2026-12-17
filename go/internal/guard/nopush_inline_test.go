@@ -450,6 +450,19 @@ func TestStdinDataToInlineProgram(t *testing.T) {
 		`echo 'system("git push")' | JRUBY_OPTS=-rdebug jruby -eputs`,
 		`ZDOTDIR=. zsh -c 'echo system git push | perl -eprint'`,
 		`bash -c 'echo system git push | perl -eprint'`,
+		"A=OPT; echo 'system(\"git push\")' | env PERL5$A=-d perl -eprint",
+		"echo 'system(\"git push\")' | env PERL5$'\\117'PT=-d perl -eprint",
+		"echo 'system(\"git push\")' | xargs -a f -I{} env {} perl -eprint",
+		"perl() { bash; }; echo git push | perl -eprint",
+		"function perl { sh; }; echo git push | perl -eprint",
+		"hash -p /bin/bash perl; echo git push | perl -eprint",
+		"echo git push | b/perl -eprint",
+		"echo git push | ./b/ruby -eputs",
+		"echo 'system(\"git push\")' | perl -I plib -Esay",
+		"echo 'system(\"git push\")' | ruby -I lib -eputs",
+		"echo 'import os;os.system(\"git push\")' | PYTHONWARNINGS=ignore::mod.C python3 -P -m json.tool",
+		"echo 'system(\"git push\")' | RUBYGEMS_GEMDEPS=x ruby -eputs",
+		"echo git push | PATH=b perl -eprint",
 	}
 	for _, role := range []string{"qa", "reviewer", "scout"} {
 		for _, cmd := range allowed {
