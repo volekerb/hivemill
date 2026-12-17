@@ -74,15 +74,23 @@ func TestNoPushExtractFlagsBenignAllowed(t *testing.T) {
 	cmds := []string{
 		"python3 -Wonce -m json.tool", "python3 --check-hash-based-pycs=always -m json.tool", "python3 -m zipfile -l " + z,
 		"python3 -Wonce -m zipfile -e " + z + " " + clean, "python3 --check-hash-based-pycs always -m zipfile -l " + z,
-		"python3 -c 'z.extract\u200b(1)'", "python3 --check-hash-based-pycs= x.py ; unzip " + z + " -d " + clean,
+		"python3 -c 'z.extract\u200b(1)'", "python3 --check-hash-based-pycs= x.py",
 		"ar t a.a", "python3 -c 'print(1)'", "unzip " + z + " -d " + clean,
 	}
 	// T-0808 F5 neighbours: no inline writer, so the extraction after `;` stays allowed
 	for _, c := range []string{"python3 -Wonce -m json.tool f", "python3 -Wignore -m json.tool f", "python3 -Xdev -m json.tool f",
 		"node -type x", "python3 --version", "python3 -V", "python3 -h", "python3 --help",
-		// non-python option forms are not tightened (T-0953)
-		"node x.js -c", "node -r x.js", "ruby -c x.rb", "ruby -E utf-8 x.rb", "node -print x", "node -e code", "php -r code"} {
+		// option forms that run no program stay allowed before an extraction (T-0953 item 5)
+		"ruby -c x.rb", "node -print x"} {
 		cmds = append(cmds, c+" ; unzip "+z+" -d "+clean)
+	}
+	// T-0953 items 3 and 5: these run a script or inline program, so they stay allowed
+	// alone but now count as a file-system change before an extraction
+	ran := []string{"node x.js -c", "node -r x.js", "ruby -E utf-8 x.rb", "python3 --check-hash-based-pycs= x.py"}
+	cmds = append(cmds, ran...)
+	var refused []string
+	for _, c := range append(ran, "node -e code", "php -r code") {
+		refused = append(refused, c+" ; unzip "+z+" -d "+clean)
 	}
 	SetHookPath(hookPath(t))
 	t.Cleanup(func() { SetHookPath("") })
@@ -90,6 +98,11 @@ func TestNoPushExtractFlagsBenignAllowed(t *testing.T) {
 		for _, c := range cmds {
 			if got := exitThroughBinaryPathCwd(t, c, s, role); got != 0 {
 				t.Errorf("role %s: %q: exit %d, want 0", role, c, got)
+			}
+		}
+		for _, c := range refused {
+			if got := exitThroughBinaryPathCwd(t, c, s, role); got != 2 {
+				t.Errorf("role %s: %q: exit %d, want 2", role, c, got)
 			}
 		}
 	}

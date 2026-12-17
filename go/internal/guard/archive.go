@@ -394,13 +394,19 @@ var (
 // pyInlineCode is py_inline_code (T-0808 F5): a python command line carries its program inline: -c (bare, in a cluster such
 // as -Bc, attached code too), or `-` / no program at all (heredoc or pipe on stdin). -m module and a script file are not inline.
 func pyInlineCode(args []string) bool {
+	return pyProgram(args) == "inline"
+}
+
+// pyProgram walks python options to the program: "inline" (-c, `-` or stdin), "script" (a file, T-0953 item 3), "module"
+// (-m) or "none" (-V/-h/-?/--version/--help print and exit).
+func pyProgram(args []string) string {
 	k := 0
 	for k < len(args) && strings.HasPrefix(args[k], "-") && len(args[k]) > 1 {
 		cl := args[k]
 		k++
 		if strings.HasPrefix(cl, "--") {
 			if in(pyLongFlag, cl) {
-				return false // --version/--help print and exit: no program runs
+				return "none" // --version/--help print and exit: no program runs
 			}
 			if base, _, hasEq := strings.Cut(cl, "="); !hasEq && in(pyLongValue, base) {
 				k++
@@ -412,9 +418,11 @@ func pyInlineCode(args []string) bool {
 		for i := 1; i < len(rs); i++ {
 			switch rs[i] {
 			case 'c':
-				return true
-			case 'm', 'V', 'h', '?':
-				return false // -m module, or -V/-h/-? print and exit
+				return "inline"
+			case 'm':
+				return "module"
+			case 'V', 'h', '?':
+				return "none" // -V/-h/-? print and exit
 			case 'W', 'X', 'Q':
 				if i+1 >= len(rs) {
 					k++
@@ -423,17 +431,100 @@ func pyInlineCode(args []string) bool {
 			}
 		}
 	}
-	return k >= len(args) || args[k] == "-"
+	if k >= len(args) || args[k] == "-" {
+		return "inline"
+	}
+	return "script"
 }
 
-// inlineInterpreter is inline_interpreter (T-0808 F5): an interpreter invocation whose program is inline (stdin heredoc or
-// pipe for every interpreter, -c for python; other options are not tightened, T-0953).
+// runSpec is one interpreter's options for the archive rule's filesystem-change test (T-0953 items 1, 3, 5): code options
+// carry the program, value options take the next argument, noRun options check or print and exit before any program runs
+// (only those that also skip a named program). cluster: short options combine (-we, -Ec x.rb); strict: the interpreter
+// refuses an unknown multi-letter short option (node: `-print`), so nothing runs. subNoRun: subcommands that run nothing.
+type runSpec struct {
+	code, value, noRun, subNoRun map[string]struct{}
+	cluster, strict              bool
+}
+
+var runSpecs = map[string]runSpec{
+	"node": {code: set("-e", "-p", "-pe", "--eval", "--print"), strict: true,
+		value: set("-r", "-C", "--require", "--import", "--loader", "--experimental-loader", "--input-type", "--stack-size", "--conditions"),
+		noRun: set("-c", "-v", "-h", "--check", "--version", "--help", "--v8-options")},
+	"ruby": {code: set("e"), value: set("r", "I", "C", "E", "F", "--encoding"), noRun: set("c", "h", "--version", "--help"), cluster: true},
+	"perl": {code: set("e", "E"), value: set("I"), cluster: true}, // -c still runs BEGIN blocks; perl is an fsMutator anyway
+	"php": {code: set("r", "R", "B", "E", "F", "f", "S", "--run", "--process-begin", "--process-code", "--process-end", "--process-file", "--file", "--server"),
+		value: set("d", "c", "z", "t", "--define", "--php-ini", "--zend-extension", "--docroot"),
+		noRun: set("l", "v", "h", "i", "m", "--syntax-check", "--version", "--help", "--info", "--modules"), cluster: true},
+	"lua":  {code: set("e"), value: set("l"), cluster: true}, // lua -v still runs a named script
+	"deno": {noRun: set("-V", "-h", "--version", "--help"), subNoRun: set("info", "doc", "check", "types", "completions", "help")},
+	"bun":  {code: set("-e", "-p", "--eval", "--print"), value: set("-r", "--preload", "--cwd"), noRun: set("-v", "-h", "--version", "--help", "--revision")},
+}
+
+// runFamily is the option family of an interpreter name: python (pypy too, T-0953 item 6), node (nodejs), ruby (jruby),
+// perl, php, lua, deno or bun, with an optional version suffix; "" for any other name.
+func runFamily(name string) string {
+	if f := inlineInterpFamily(name); f != "" {
+		return f
+	}
+	if s := strings.TrimSuffix(name, "\n"); interpreterFull(s) {
+		return s
+	}
+	return ""
+}
+
+// inlineInterpreter is inline_interpreter (T-0808 F5, T-0953 items 1, 3, 5, 6): an interpreter invocation that may run a
+// program, so it may change the filesystem before a later extraction: inline code by option, a stdin heredoc or pipe (after
+// any options) or a script file. Options that check or print and exit before the program (ruby -c, node -print) run none,
+// and python -m is a module, as before.
 func inlineInterpreter(name string, rest []string) bool {
-	if !interpreterFull(name) {
+	fam := runFamily(name)
+	if fam == "python" {
+		p := pyProgram(rest)
+		return p == "inline" || p == "script"
+	}
+	spec, ok := runSpecs[fam]
+	if !ok {
 		return false
 	}
-	if isPythonName(name) {
-		return pyInlineCode(rest)
+	noRun := false
+	for k := 0; k < len(rest); k++ {
+		x := rest[k]
+		if x == "--" || x == "-" || !strings.HasPrefix(x, "-") { // the program: a script, stdin or a subcommand
+			if x == "--" && k+1 < len(rest) {
+				x = rest[k+1]
+			}
+			return !noRun && !in(spec.subNoRun, x)
+		}
+		if base, _, hasEq := strings.Cut(x, "="); strings.HasPrefix(x, "--") || !spec.cluster {
+			switch {
+			case in(spec.code, base):
+				return true
+			case in(spec.noRun, base):
+				noRun = true
+			case in(spec.value, base):
+				if !hasEq {
+					k++
+				}
+			case spec.strict && !strings.HasPrefix(x, "--") && len(x) > 2:
+				return false // node refuses the option and runs nothing
+			}
+			continue
+		}
+		rs := []rune(x)
+	cluster:
+		for i := 1; i < len(rs); i++ {
+			switch c := string(rs[i]); {
+			case in(spec.code, c):
+				return true
+			case in(spec.value, c):
+				if i+1 == len(rs) {
+					k++
+				}
+				break cluster
+			case in(spec.noRun, c):
+				noRun = true
+			}
+		}
 	}
-	return len(rest) == 0 || rest[0] == "-"
+	return !noRun
 }
