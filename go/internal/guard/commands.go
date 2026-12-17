@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"crypto/sha256"
 	"errors"
 	"io"
 	"net/url"
@@ -2202,7 +2203,8 @@ func (a *Analyzer) downloadStateKey(scan *downloadScan) string {
 	if tilde {
 		b.WriteString(strconv.FormatBool(a.ccwdKnown) + ":" + a.ccwd)
 	}
-	return b.String()
+	sum := sha256.Sum256([]byte(b.String())) // a fixed size for each kept verdict, however long the values
+	return string(sum[:])
 }
 
 // substDownloadsBlock judges the names in the commands substDownloads lists, once per text, tool and state.
