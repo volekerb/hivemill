@@ -44,27 +44,52 @@ func digitsDots(s string) bool {
 // doctest, code, pdb, timeit setup code) and keeps the stdin scan.
 var stdinDataModules = set("json", "json.tool", "base64", "gzip", "tokenize", "ast", "quopri", "uu")
 
-// interpStdinEnv names the variables that turn an interpreter's stdin back into code (an interactive or debugger
-// mode, preloaded modules or options): when the command line or the environment names one, the stdin scan stays.
-var interpStdinEnv = []string{"PYTHONINSPECT", "PYTHONSTARTUP", "PERL5OPT", "PERL5DB", "PERLDB_OPTS", "RUBYOPT",
-	"NODE_OPTIONS"}
+// interpStdinEnv names, per interpreter family, the variables that turn its stdin back into code (an interactive or
+// debugger mode, preloaded modules or options, a module search path): when the command line or the environment names
+// one of the family's variables, the stdin scan stays.
+var interpStdinEnv = map[string][]string{
+	"python": {"PYTHONINSPECT", "PYTHONSTARTUP", "PYTHONPATH", "PYTHONHOME", "PYTHONUSERBASE"},
+	"perl":   {"PERL5OPT", "PERL5DB", "PERLDB_OPTS", "PERL5LIB", "PERLLIB"},
+	"ruby":   {"RUBYOPT", "RUBYLIB"},
+	"node":   {"NODE_OPTIONS", "NODE_PATH"},
+}
+
+// envSourceWords are command words that can set variables the command text does not name (a sourced file, eval, a
+// dynamic export); envSourceText are text forms that can (a startup file, command substitution). Either keeps the
+// stdin scan.
+var (
+	envSourceWords = set(".", "source", "eval", "export", "declare", "typeset", "readonly", "local", "set")
+	envSourceText  = []string{"BASH_ENV", "$(", "`", "<(", "ENV="}
+)
 
 // attachedCodeFlags are the switches that may come before an attached code letter in one word (perl -neCODE).
 var attachedCodeFlags = map[string]string{"perl": "anpslw", "ruby": "anpslw", "node": ""}
 
-// codeRunsInput lists lower-case fragments of inline code that can evaluate or run text it reads (string eval, a
-// command runner, a module loader); attached code that has one keeps the stdin scan.
-var codeRunsInput = []string{"eval", "exec", "system", "spawn", "popen", "open", "qx", "`", "%x", "load", "require",
-	"import", "use", "do", "function", "constructor", "process", "module", "kernel", "send", "binding", "vm", "fork",
-	"pipe", "syscall", "irb", "pry", "worker", "glob"}
+// safeCodeWords are the only identifiers attached code may use for its stdin to count as data (it prints or
+// measures what it reads); safeCodeChars are the only other characters. Anything else (a string eval, a command
+// runner, a method lookup, a sigil, a substitution) keeps the stdin scan (T-2537).
+var safeCodeWords = set("_", "print", "puts", "say", "p", "console", "log", "chomp", "chop", "length", "size", "uc", "lc",
+	"upcase", "downcase", "toUpperCase", "toLowerCase", "trim", "strip")
 
-// rePerlSubst matches the start of a perl substitution (s/../../e evaluates its replacement).
-var rePerlSubst = regexp.MustCompile(`\bs\W`)
+const safeCodeChars = " .,;:'\"()$_+-*0123456789"
 
-// interpStdinEnvSet reports whether the command line or the environment names a variable of interpStdinEnv.
-func (a *Analyzer) interpStdinEnvSet() bool {
+var reCodeWord = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*`)
+
+// interpStdinEnvSet reports whether the command line or the environment names a variable of interpStdinEnv for
+// family, or the command line can set variables it does not name.
+func (a *Analyzer) interpStdinEnvSet(family string) bool {
+	for _, f := range envSourceText {
+		if strings.Contains(a.text, f) {
+			return true
+		}
+	}
 	t := strings.NewReplacer("'", "", "\"", "", "\\", "").Replace(a.text)
-	for _, n := range interpStdinEnv {
+	for _, w := range strings.FieldsFunc(t, func(r rune) bool { return strings.ContainsRune(" \t\n;|&()", r) }) {
+		if in(envSourceWords, w) {
+			return true
+		}
+	}
+	for _, n := range interpStdinEnv[family] {
 		if _, ok := os.LookupEnv(n); ok || hasWordToken(t, n) {
 			return true
 		}
@@ -72,16 +97,20 @@ func (a *Analyzer) interpStdinEnvSet() bool {
 	return false
 }
 
-// attachedCodeIsData reports whether attached inline code can be trusted to treat its stdin as data: it names no
-// fragment of codeRunsInput and, in perl, has no substitution.
-func attachedCodeIsData(family, code string) bool {
-	low := strings.ToLower(code)
-	for _, f := range codeRunsInput {
-		if strings.Contains(low, f) {
+// attachedCodeIsData reports whether attached inline code can be trusted to treat its stdin as data: it uses only
+// safeCodeWords and safeCodeChars.
+func attachedCodeIsData(code string) bool {
+	for _, w := range reCodeWord.FindAllString(code, -1) {
+		if !in(safeCodeWords, w) {
 			return false
 		}
 	}
-	return family != "perl" || !rePerlSubst.MatchString(code)
+	for _, r := range reCodeWord.ReplaceAllString(code, "") {
+		if !strings.ContainsRune(safeCodeChars, r) {
+			return false
+		}
+	}
+	return true
 }
 
 // stdinIsData reports whether interpreter family takes its program from attached inline code (-eCODE, -neCODE,
@@ -113,10 +142,12 @@ func stdinIsData(family string, rest []string) bool {
 			return false // a required library (debug, irb) may read stdin as code
 		case strings.HasPrefix(a, "--"):
 			if k := strings.IndexByte(a, '='); k > 0 && in(spec.longCode, a[:k]) && k+1 < len(a) {
-				if !attachedCodeIsData(family, a[k+1:]) {
+				if !attachedCodeIsData(a[k+1:]) {
 					return false
 				}
 				data = true
+			} else if family == "node" {
+				return false // an unmodelled long option (--env-file) may preload code
 			} else if in(spec.value, a) {
 				i++
 			}
@@ -130,7 +161,7 @@ func stdinIsData(family string, rest []string) bool {
 				}
 				if in(spec.code, string(runes[j])) {
 					if j+1 < len(runes) {
-						if !attachedCodeIsData(family, string(runes[j+1:])) {
+						if !attachedCodeIsData(string(runes[j+1:])) {
 							return false
 						}
 						data = true
@@ -138,7 +169,7 @@ func stdinIsData(family string, rest []string) bool {
 					break
 				}
 				if !strings.ContainsRune(attachedCodeFlags[family], runes[j]) {
-					break
+					return false // a switch this scan does not model may take a debugger or a module
 				}
 			}
 		}

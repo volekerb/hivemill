@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -371,8 +372,21 @@ func TestInlineInterpVersionedNames(t *testing.T) {
 // T-2537: when the interpreter takes its program from attached inline code or a python module, piped data is data,
 // not the program, and is not scanned; a program read from stdin, a REPL or debugger reading stdin, and a module that
 // runs its stdin are still scanned.
+// clearInterpStdinEnv unsets every interpStdinEnv variable for the test, so that a variable set in the shell that
+// runs the tests does not keep the stdin scan for the allowed cases.
+func clearInterpStdinEnv(t *testing.T) {
+	t.Helper()
+	for _, names := range interpStdinEnv {
+		for _, n := range names {
+			t.Setenv(n, "")
+			os.Unsetenv(n)
+		}
+	}
+}
+
 func TestStdinDataToInlineProgram(t *testing.T) {
 	clearTermsEnv(t)
+	clearInterpStdinEnv(t)
 	allowed := []string{
 		`echo 'git push' | python3 -m json.tool`,
 		`echo 'git push' | python3.11 -m json.tool`,
@@ -417,6 +431,19 @@ func TestStdinDataToInlineProgram(t *testing.T) {
 		`echo 'git push' | perl -nesystem`,
 		`echo 'system("git push")' | perl -pes/.*/$&/ee`,
 		`echo 'require("child_process").execSync("git push")' | node --eval='eval(require("fs").readFileSync(0,"utf8"))'`,
+		// switches inside a cluster, unmodelled options, code outside the safe words and variables set from a file
+		`echo 'system("git push")' | perl -0d -eprint`,
+		`echo 'system("git push")' | perl -l0d -eprint`,
+		`echo 'system("git push")' | perl -wMPOSIX -eprint`,
+		`echo 'system("git push")' | ruby -wrdebug -e1`,
+		`printf '%s\n' system 'git push' | ruby '-emethod(gets.chomp).call(gets)'`,
+		`echo '|git push' | ruby '-eputs IO.read(gets.chomp)'`,
+		`echo 'require("child_process").execSync("git push")' | node --env-file=x --eval=1`,
+		`. ./e.sh; echo 'system("git push")' | perl -eprint`,
+		`source ./e.sh; echo 'system("git push")' | perl -eprint`,
+		`eval "$(cat e.sh)"; echo 'system("git push")' | perl -eprint`,
+		`echo 'system("git push")' | PERL5LIB=. perl -eprint`,
+		`echo 'import os;os.system("git push")' | PYTHONPATH=. python3 -m json.tool`,
 	}
 	for _, role := range []string{"qa", "reviewer", "scout"} {
 		for _, cmd := range allowed {

@@ -803,6 +803,7 @@ func TestPytestFullSuiteRule(t *testing.T) {
 // stdin is still scanned and refused, and with no option model every candidate keeps the stdin.
 func TestLooseStdinForwardedOnce(t *testing.T) {
 	clearTermsEnv(t)
+	clearInterpStdinEnv(t)
 	allowed := []string{
 		`echo 'git push' | env grep perl5.36`,
 		`echo 'git push' | env grep python3`,

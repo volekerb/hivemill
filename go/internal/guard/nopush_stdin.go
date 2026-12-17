@@ -39,7 +39,7 @@ func (a *Analyzer) stdinProgram(name string, rest []string) bool {
 	if unknown {
 		return true
 	}
-	if ci >= 0 || !a.interpStdinEnvSet() && stdinIsData(trimDigitsDots(iname), rest) {
+	if ci >= 0 || !a.interpStdinEnvSet(trimDigitsDots(iname)) && stdinIsData(trimDigitsDots(iname), rest) {
 		return false
 	}
 	if si >= 0 && rePTStdinPath.MatchString(ptNormpath(rest[si])) {
