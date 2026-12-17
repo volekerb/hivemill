@@ -1965,7 +1965,13 @@ func (r *Runner) gateRunning(machine string) string {
 		return "a gate or a proof rerun runs"
 	}
 	for _, j := range r.ciJobs() {
-		if r.sameMachine(j.Machine) != machine || j.Started.IsZero() || j.Failed != "" {
+		if r.sameMachine(j.Machine) != machine {
+			continue
+		}
+		if j.unresolvedStart() {
+			return "the CI job of " + j.Task + " may be running"
+		}
+		if j.Started.IsZero() || j.Failed != "" {
 			continue
 		}
 		if state, _, err := r.ciJobState(j); err != nil || state == jobRunning {
@@ -2140,22 +2146,12 @@ func (r *Runner) cleanTmpLeftovers(ctx context.Context, rep *CleanReport, now ti
 		}
 		return ""
 	}
-	envPaths := processEnvPaths()
-	scratchBusy := func(path string) string {
-		if why := busy(path); why != "" {
-			return why
-		}
-		if inside(envPaths, path) {
-			return "a running session uses it"
-		}
-		return ""
-	}
 	for _, dir := range r.tmpRoots() {
 		removeStale(ctx, rep, cleanTmp, now, dir, tmpIdle, busy, func(name string) bool {
 			return slices.ContainsFunc(tmpPatterns, func(p string) bool { ok, _ := filepath.Match(p, name); return ok })
 		})
 	}
-	r.cleanTmpScratch(ctx, r.tmpRoots(), tmpScratchIdle, scratchBusy, nil, rep, now)
+	r.cleanTmpScratch(ctx, r.tmpRoots(), tmpScratchIdle, busy, nil, rep, now)
 	// the containers themselves stay: sessions point TMPDIR and GOTMPDIR into them
 	keep := []string{"tmp", "go", "build", "go-build", "mod"}
 	other := func(name string) bool { return !slices.Contains(keep, name) }
@@ -2184,7 +2180,6 @@ func (r *Runner) cleanTmpPressure(ctx context.Context, pct int, rep *CleanReport
 			continue
 		}
 		paths = append(paths, r.homes()...)
-		scratchEnv := processEnvPaths()
 		listed := map[string]bool{} // what the leftovers step already reported (a dry run leaves it there)
 		for _, list := range [][]CleanItem{rep.Removed, rep.Kept} {
 			for _, x := range list {
@@ -2203,7 +2198,7 @@ func (r *Runner) cleanTmpPressure(ctx context.Context, pct int, rep *CleanReport
 				!slices.ContainsFunc(tmpKeep, func(p string) bool { return strings.HasPrefix(name, p) })
 		})
 		r.cleanTmpScratch(ctx, []string{dir}, tmpPressIdle, func(path string) string {
-			if inside(append(paths, scratchEnv...), path) {
+			if inside(paths, path) {
 				return "a process uses it"
 			}
 			return ""
@@ -2219,22 +2214,43 @@ func (r *Runner) cleanTmpPressure(ctx context.Context, pct int, rep *CleanReport
 // earlier step already reported.
 func (r *Runner) cleanTmpScratch(ctx context.Context, roots []string, idle time.Duration, busy func(string) string,
 	skip map[string]bool, rep *CleanReport, now time.Time) {
+	env, why := r.processEnvPaths()
+	scratchBusy := func(path string) string {
+		if why != "" {
+			return why
+		}
+		if inside(env, path) {
+			return "a running session uses it"
+		}
+		return busy(path)
+	}
 	for _, dir := range roots {
-		removeStale(ctx, rep, cleanTmp, now, dir, idle, busy, func(name string) bool {
+		removeStale(ctx, rep, cleanTmp, now, dir, idle, scratchBusy, func(name string) bool {
 			ok, _ := filepath.Match("hivemill-*", name)
 			return ok && !skip[filepath.Join(dir, name)]
 		})
 		sessions := filepath.Join(dir, "claude-"+strconv.Itoa(os.Getuid()), "s")
-		removeStale(ctx, rep, cleanTmp, now, sessions, idle, busy, func(name string) bool {
+		removeStale(ctx, rep, cleanTmp, now, sessions, idle, scratchBusy, func(name string) bool {
 			return !skip[filepath.Join(sessions, name)]
 		})
 	}
 }
 
-// processEnvPaths lists the absolute paths in the environments of this user's processes on Linux: a session keeps its
-// scratchpad in TMPDIR-like variables, though its cwd is elsewhere. Unreadable processes are skipped.
-func processEnvPaths() (out []string) {
+const scratchEnvUnknown = "cannot verify live session environment paths"
+
+// A session may reference its scratchpad only through TMPDIR. Without procfs
+// (notably on macOS), even a very old directory could still be in use.
+func (r *Runner) processEnvPaths() (out []string, why string) {
+	if r.scratchEnv != nil {
+		return r.scratchEnv()
+	}
+	if _, err := os.ReadFile("/proc/self/environ"); err != nil {
+		return nil, scratchEnvUnknown
+	}
 	files, _ := filepath.Glob("/proc/[0-9]*/environ")
+	if len(files) == 0 {
+		return nil, scratchEnvUnknown
+	}
 	for _, f := range files {
 		b, err := os.ReadFile(f)
 		if err != nil {
@@ -2250,7 +2266,7 @@ func processEnvPaths() (out []string) {
 			}
 		}
 	}
-	return out
+	return out, ""
 }
 
 // tmpTreeProtected preserves Git work, recent directory changes, and unreadable trees.

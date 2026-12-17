@@ -67,6 +67,7 @@ func mustGit(t *testing.T, dir string, args ...string) string {
 func cloneRunner(t *testing.T) (*Runner, *SQLite, *fakeRemote, *[]string) {
 	t.Helper()
 	r, s := testRunner(t, "")
+	trustFixtureHome(t, r.Env)
 	withLocalMem(t, 8000)
 	root := t.TempDir()
 	origin, seed, repo := filepath.Join(root, "origin.git"), filepath.Join(root, "seed"), filepath.Join(root, "repo")
@@ -92,7 +93,6 @@ func cloneRunner(t *testing.T) (*Runner, *SQLite, *fakeRemote, *[]string) {
 			t.Fatal(err)
 		}
 	}
-	_ = writeFile(filepath.Join(r.Env.UserHome, ".claude.json"), "{}", 0o600)
 	_ = os.MkdirAll(filepath.Join(r.Env.UserHome, ".claude"), 0o700)
 	_ = writeFile(filepath.Join(r.Env.UserHome, ".claude", "usage-limits.json"),
 		`{"five_hour_pct": "1", "seven_day_pct": "1", "updated_at": `+strconv.FormatInt(time.Now().Unix(), 10)+`}`, 0o600)
@@ -102,12 +102,26 @@ func cloneRunner(t *testing.T) (*Runner, *SQLite, *fakeRemote, *[]string) {
 		return rc, strings.TrimSpace(out), strings.TrimSpace(errs)
 	}
 	var hc []string
+	var pane string
+	r.Tools.HCCheck = nil // this fake also serves session preflights
 	r.Tools.HC = func(args ...string) (int, string, string) {
 		hc = append(hc, strings.Join(args, " "))
+		if isClaudeAuth(args) {
+			return 0, signedInClaude, ""
+		}
 		switch args[0] {
+		case "run":
+			pane = flagValues(args, "--name")[0]
+		case "kill":
+			pane = ""
+		case "read":
+			return 0, "Welcome to Claude Code", ""
 		case "server":
 			return 0, `{"core": {"name": "coord-core"}}`, ""
 		case "ls":
+			if pane != "" {
+				return 0, fmt.Sprintf(`{"machines": [{"name": "w1", "state": "connected"}], "terminals":[{"name":%q,"state":"live","agent":"claude-code","status":"idle"}]}`, pane), ""
+			}
 			return 0, `{"machines": [{"name": "w1", "state": "connected"}], "terminals": []}`, ""
 		}
 		return 0, "{}", ""

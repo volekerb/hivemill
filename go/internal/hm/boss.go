@@ -93,7 +93,7 @@ func (r *Runner) bossLaunch() error {
 	if err == nil {
 		err = r.launchedLive(BossName)
 	}
-	if err != nil && sid != "" && !errors.Is(err, ErrTrustPrompt) { // a transcript that is gone: a fresh session
+	if err != nil && sid != "" && !startupBlocked(err) { // a transcript that is gone: a fresh session
 		r.printf("boss: resume of %s failed (%v); starting a new session\n", sid, firstLine(err.Error()))
 		r.Close(BossName)
 		if err = r.launchBoss(""); err == nil {
@@ -479,7 +479,7 @@ func approves(answer string) bool {
 var bossReservedCfg = map[string]bool{
 	"max_day_pct": true, "day_start_hour": true, "max_five_hour_pct": true, "max_seven_day_pct": true, "usage_max_age_s": true,
 	"usage_require_5h": true, "mem_floor_mb": true, "task_budget_usd": true, "project_daily_budget_usd": true, "weekly_budget_usd": true,
-	"budget_warn_pct": true, "retry_min_headroom_pct": true, "judge_budget_usd": true,
+	"budget_warn_pct": true, "retry_min_headroom_pct": true, "judge_budget_usd": true, totalBudgetKey: true,
 	"t3_auto_merge": true, "auto_revert": true, "alert_cmd": true, "model": true, "risk_model": true, "planner_model": true,
 	"risk_model_tier": true, "boss_model": true, "boss_effort": true, "boss_quote_ttl_s": true, "boss_budget_max_usd": true,
 	"boss_wake": true, "build_slot_wrapper": true,
@@ -686,15 +686,19 @@ func BossBash(cmd string) string {
 			return "the boss does not touch " + s + ": read the factory with hivemill commands"
 		}
 	}
-	words := strings.Fields(strings.Map(func(c rune) rune {
-		switch c {
-		case '\'', '"', '\\':
-			return -1
-		case ';', '&', '|', '(', ')', '<', '>', '`', '$', '{', '}', '\n', '\t':
-			return ' '
-		}
-		return c
-	}, low))
+	split := func(s string) []string {
+		return strings.Fields(strings.Map(func(c rune) rune {
+			switch c {
+			case '\'', '"', '\\':
+				return -1
+			case ';', '&', '|', '(', ')', '<', '>', '`', '$', '{', '}', '\n', '\t':
+				return ' '
+			}
+			return c
+		}, s))
+	}
+	words := split(low)
+	exact := split(cmd) // same tokens with their case: git -O is not -o
 	next := func(i int) string {
 		if i < len(words) {
 			return words[i]
@@ -715,14 +719,40 @@ func BossBash(cmd string) string {
 		case base == "git":
 			j := i + 1
 			for j < len(words) && strings.HasPrefix(words[j], "-") {
-				if words[j] == "-c" || words[j] == "-C" {
+				switch g := words[j]; g {
+				case "-c", "--config-env":
+					if gitConfigRunsProgram(next(j + 1)) {
+						return "no git -c with a program or alias setting: use plain git reads"
+					}
+					j++
+				default:
+					if strings.HasPrefix(g, "--config-env=") && gitConfigRunsProgram(g) {
+						return "no git --config-env with a program or alias setting: use plain git reads"
+					}
+				case "-C", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--exec-path":
 					j++
 				}
 				j++
 			}
-			if sub := next(j); sub == "push" || sub == "commit" {
+			sub := next(j)
+			if sub == "push" || sub == "commit" {
 				return "no git " + sub + ": code changes go through hivemill tasks"
 			}
+			if sub != "" {
+				opts := words
+				if len(exact) == len(words) {
+					opts = exact
+				}
+				if why := gitOptionRefusal(opts[j+1:]); why != "" {
+					return why
+				}
+			}
+		case (base == "systemctl" || base == "launchctl") && !serviceRead(base, words[i+1:]):
+			return "no " + base + " changes: read with status, show, list-units, is-active or cat (launchctl: list, print); the owner changes services"
+		case base == "pkill" || base == "killall":
+			return "no " + base + ": kill one process by its id, or ask the owner"
+		case base == "kill" && killsGroup(words[i+1:]):
+			return "no kill of a process group: kill one process by its id"
 		case base == "hc" && (next(i+1) == "send" || next(i+1) == "run" || next(i+1) == "kill"):
 			return "no hc " + next(i+1) + ": the boss never types into, starts or kills sessions (`hivemill planner wake` wakes the planner)"
 		case strings.HasPrefix(base, "herdr") && next(i+1) == "pane" && next(i+2) == "send":
@@ -732,6 +762,52 @@ func BossBash(cmd string) string {
 		}
 	}
 	return ""
+}
+
+var serviceReadVerbs = map[string]map[string]bool{
+	"systemctl": {"status": true, "show": true, "list-units": true, "list-timers": true, "is-active": true, "is-enabled": true, "is-failed": true, "cat": true},
+	"launchctl": {"list": true, "print": true},
+}
+
+// serviceRead reports whether the first word after systemctl or launchctl that is not an option is a read verb.
+func serviceRead(tool string, args []string) bool {
+	for _, a := range args {
+		if !strings.HasPrefix(a, "-") {
+			return serviceReadVerbs[tool][a]
+		}
+	}
+	return false
+}
+
+// gitConfigRunsProgram reports a git -c setting that can run a program or define an alias.
+func gitConfigRunsProgram(kv string) bool {
+	for _, k := range []string{"alias", "pager", "editor", "ssh", "command", "fsmonitor", "hookspath", "askpass", "program", "textconv", "external", "exec", "gpg", "credential", "filter", "gitproxy", "hook", "include", "cmd", "tool"} {
+		if strings.Contains(kv, k) {
+			return true
+		}
+	}
+	return false
+}
+
+// killsGroup reports a kill of a process group: id 0, or a negative id (a longer number than any signal).
+func killsGroup(args []string) bool {
+	sig, dd := false, false // a signal option came first; "--" ended the options
+	for _, a := range args {
+		switch {
+		case a == "0":
+			return true
+		case a == "--":
+			dd = true
+		case len(a) > 1 && a[0] == '-' && a[1] >= '0' && a[1] <= '9':
+			if dd || sig || len(a) > 3 {
+				return true
+			}
+			sig = true
+		case len(a) > 1 && a[0] == '-':
+			sig = true // -s TERM, -TERM: the next -N is a negative id
+		}
+	}
+	return false
 }
 
 // BossInitNote is the line `hivemill init` prints about the boss chat.

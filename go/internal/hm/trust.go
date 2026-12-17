@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 )
@@ -20,11 +19,16 @@ var ErrTrustPrompt = errors.New("the session is waiting at Claude Code's workspa
 
 // trustPromptMarks are texts of the trust prompt (lower case); one on the screen means the session is stuck there.
 var trustPromptMarks = []string{"do you trust the files in this folder", "trust this folder", "yes, i trust this folder",
-	"is this a project you created or one you trust"}
+	"is this a project you created or one you trust", "is this a directory you created or one you trust"}
 
 // ShowsTrustPrompt reports whether a terminal screen shows the workspace trust prompt.
 func ShowsTrustPrompt(screen string) bool {
-	s := strings.ToLower(screen)
+	s := strings.ToLower(strings.Join(strings.Fields(ansiRe.ReplaceAllString(screen, "")), " "))
+	// A narrow pane can wrap or clip the question. Require the directory
+	// heading and both choices together, never a generic "yes" or "no".
+	if strings.Contains(s, "adding a new directory:") && strings.Contains(s, "no, start without it") && strings.Contains(s, "yes, add it") {
+		return true
+	}
 	for _, m := range trustPromptMarks {
 		if strings.Contains(s, m) {
 			return true
@@ -33,27 +37,30 @@ func ShowsTrustPrompt(screen string) bool {
 	return false
 }
 
-// stuckAtTrust reads the session's screen (`hc read`) and returns ErrTrustPrompt, with what the owner does, when it
-// shows the trust prompt. A screen that cannot be read is no evidence either way.
+// An unknown screen can be retried during startup. Never send input to it.
+var errScreenUnavailable = errors.New("cannot verify the session screen")
+
 func (r *Runner) stuckAtTrust(name string) error {
 	rc, screen, _ := r.Tools.HC("read", name)
-	if rc != 0 || !ShowsTrustPrompt(screen) {
-		return nil
+	if rc != 0 || strings.TrimSpace(ansiRe.ReplaceAllString(screen, "")) == "" {
+		return errScreenUnavailable
 	}
-	return fmt.Errorf("%w (%s): the folder is not trusted; the runner does not answer it. %s", ErrTrustPrompt, name,
-		TrustInstruction(r.Env.Home))
+	if ShowsTrustPrompt(screen) {
+		return fmt.Errorf("%w (%s). %s", ErrTrustPrompt, name, TrustInstruction(r.Env.Home))
+	}
+	return nil
 }
 
 // TrustInstruction is what the owner runs once so sessions of this home never stop at the trust prompt.
 func TrustInstruction(home string) string {
-	return fmt.Sprintf("As the owner, run `cd %s && claude` once, accept \"trust this folder\", and quit; then do the same in %s",
+	return fmt.Sprintf("As the owner, verify the paths on the session host. Run `cd %s && claude` and repeat in %s. Only accept folders you trust, then quit.",
 		home, filepath.Join(home, "worktrees"))
 }
 
 // Trusted reports whether ~/.claude.json records an accepted trust dialog for dir or one of its parents. It only reads
 // the file. An unreadable file counts as not trusted.
 func Trusted(userHome, dir string) bool {
-	b, err := os.ReadFile(filepath.Join(userHome, ".claude.json"))
+	b, _, err := readTrustJSON(filepath.Join(userHome, ".claude.json"))
 	if err != nil {
 		return false
 	}

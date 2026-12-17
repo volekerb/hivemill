@@ -69,6 +69,9 @@ func (r *Runner) reconcile(run *Run, list []Terminal, listed bool) bool {
 			r.fail(run, fmt.Sprintf("session lost: %s is gone after %d resumes", name, run.Resumes))
 			fixed = append(fixed, "session lost, run failed")
 		} else if err := r.resumeSession(run, name, ""); err != nil {
+			if stop, ok := err.(totalBudgetStop); ok {
+				r.fail(run, string(stop))
+			}
 			fixed = append(fixed, "resume of "+name+" failed: "+firstLine(err.Error()))
 		} else {
 			run.Resumes++

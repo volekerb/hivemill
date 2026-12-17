@@ -19,13 +19,14 @@ func TestDailyUsageCapNativeLifecycle(t *testing.T) {
 	}
 	_ = s.SetCfg("mem_floor_mb", "0")
 	now := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
+	weeklyReset := now.Add(25 * time.Hour)
 	dir := filepath.Join(r.Env.UserHome, ".claude")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
 	write := func(p float64, age time.Duration) {
 		t.Helper()
-		b, _ := json.Marshal(map[string]any{"five_hour_pct": 1, "seven_day_pct": p, "updated_at": now.Add(-age).Unix()})
+		b, _ := json.Marshal(map[string]any{"five_hour_pct": 1, "seven_day_pct": p, "seven_day_resets_at": weeklyReset.Unix(), "updated_at": now.Add(-age).Unix()})
 		if err := os.WriteFile(filepath.Join(dir, "usage-limits.json"), b, 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -69,6 +70,9 @@ func TestDailyUsageCapNativeLifecycle(t *testing.T) {
 	if why := c.DispatchBlock(s, "www"); why != "" {
 		t.Fatal(why)
 	}
+	// A falling reading needs explicit rollover evidence.
+	now = weeklyReset.Add(time.Minute)
+	weeklyReset = weeklyReset.Add(7 * 24 * time.Hour)
 	write(2, 0)
 	c = sample()
 	write(13, 0)
@@ -86,11 +90,11 @@ func TestDailyUsageBoundaryAndPersistenceFailure(t *testing.T) {
 	now := time.Date(2026, 12, 2, 8, 1, 0, 0, time.UTC)
 	pct := 20.0
 	u := Usage{Found: true, SevenDay: &pct, AgeS: 120}
-	if d := dailyUsageAt(s, u, now); d.Ready {
+	if d := usageAt(s, now, u); d.Ready {
 		t.Fatal("pre-boundary sample became baseline")
 	}
 	u.AgeS = 0
-	d := dailyUsageAt(s, u, now)
+	d := usageAt(s, now, u)
 	if !d.Ready {
 		t.Fatal("fresh sample missing")
 	}
@@ -100,7 +104,7 @@ func TestDailyUsageBoundaryAndPersistenceFailure(t *testing.T) {
 	}
 	// An obs read can see an increase without persisting it.
 	pct = 31
-	c := Caps{daily: dailyUsageAt(s, u, now), Usage: u}
+	c := Caps{daily: usageAt(s, now, u), Usage: u}
 	if why := c.DispatchBlock(s, ""); !strings.Contains(why, "max_day_pct") {
 		t.Fatal(why)
 	}
@@ -149,7 +153,7 @@ func TestDailyUsageConfigValidation(t *testing.T) {
 	if err := s.SetMeta("daily_usage", "not-json"); err != nil {
 		t.Fatal(err)
 	}
-	d := dailyUsageAt(s, Usage{}, time.Now())
+	d := usageAt(s, time.Now(), Usage{})
 	if d.block() == "" {
 		t.Fatal("corrupt accounting failed open")
 	}
@@ -190,5 +194,53 @@ func TestDailyUsageRecordedBeforeDispatchCapacity(t *testing.T) {
 	defer l.Close()
 	if err := r.recordDailyUsage(time.Now()); err == nil {
 		t.Fatal("concurrent accounting bypassed lock")
+	}
+}
+
+func TestDailyUsageCarriesAcrossConfirmedReset(t *testing.T) {
+	withLocalMem(t, 8192)
+	r, s := testRunner(t, "")
+	if err := s.SetCfg("max_day_pct", "10"); err != nil {
+		t.Fatal(err)
+	}
+	end := time.Date(2026, 12, 15, 6, 0, 0, 0, time.UTC)
+	check := func(at, reset time.Time, pct int, points float64, hold bool) {
+		t.Helper()
+		c := quotaSample(t, r, at, quotaReport(at, reset, end.Add(3*time.Hour), pct, 1))
+		if why := c.DispatchBlock(s, "www"); (why != "") != hold || !c.daily.Ready || c.daily.points() != points {
+			t.Fatalf("%v: %q, want hold=%v points=%v, got %+v", at, why, hold, points, c.daily)
+		}
+	}
+	check(end.Add(-time.Hour), end, 16, 0, false)
+	check(end.Add(-time.Minute), end, 23, 7, false)
+	next := end.Add(7 * 24 * time.Hour)
+	check(end, next, 3, 10, false)
+	check(end.Add(time.Minute), next, 4, 11, true)
+	check(end.Add(time.Hour), next, 2, 11, true)
+	check(end.Add(2*time.Hour), next, 6, 0, false)
+}
+
+func TestDailyUsageMigratesBaseline(t *testing.T) {
+	r, s := testRunner(t, "")
+	if err := s.SetCfg("max_day_pct", "10"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetMeta("daily_usage", `{"start":"2026-12-15T08:00:00Z","base":16,"peak":27,"ready":true}`); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
+	c := quotaSample(t, r, now, quotaReport(now, time.Time{}, time.Time{}, 15, 1))
+	if why := c.DispatchBlock(s, "www"); !strings.Contains(why, "11.0 percentage points") {
+		t.Fatalf("lost legacy hold: %q", why)
+	}
+	if err := s.SetMeta("daily_usage", `{"seven_day":{"pct":110}}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.recordDailyUsage(now); err == nil {
+		t.Fatal("invalid saved peak replaced")
+	}
+	c = r.ReadCaps(now)
+	if why := c.DispatchBlock(s, "www"); !strings.Contains(why, "invalid saved") {
+		t.Fatalf("corrupted peak admitted: %q", why)
 	}
 }

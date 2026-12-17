@@ -148,6 +148,8 @@ func (r *Runner) queueMainCI(m *mainCI) {
 	for _, x := range r.ciJobs() {
 		switch {
 		case x.Main != m.Project:
+		case x.unresolvedStart():
+			return // never replace an unresolved job, even when the command changed
 		case x.key() == j.key() && !x.Dropped && x.Cmd == cmd && x.LimitS == j.LimitS:
 			queued = true
 		case x.Started.IsZero() && x.Failed == "" || x.key() == j.key(): // a failed one is reported first

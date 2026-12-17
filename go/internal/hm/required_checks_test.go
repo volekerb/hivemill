@@ -407,6 +407,7 @@ func TestRequiredChecksUseWorkerDeadline(t *testing.T) {
 func TestMergeCannotSkipNewRequiredCheck(t *testing.T) {
 	f := gatedOn(t, Merging)
 	f.run.TierApproved = f.run.Head
+	f.run.TierApproval = &HeldApproval{Head: f.run.Head, Hold: "tier T3 is above " + MaxMechTier + "; the owner merges", At: nowISO(), By: "owner"}
 	if err := f.r.SetProjectChecks(f.run.Project, []string{"make newly-required-build"}); err != nil {
 		t.Fatal(err)
 	}
@@ -421,6 +422,7 @@ func TestMergeRequiredChecksMustMatchFinalHead(t *testing.T) {
 		t.Run(map[bool]string{false: "stale head", true: "current head"}[current], func(t *testing.T) {
 			f := gatedOn(t, Merging)
 			f.run.TierApproved = f.run.Head
+			f.run.TierApproval = &HeldApproval{Head: f.run.Head, Hold: "tier T3 is above " + MaxMechTier + "; the owner merges", At: nowISO(), By: "owner"}
 			command := "make required-build"
 			if err := f.r.SetProjectChecks(f.run.Project, []string{command}); err != nil {
 				t.Fatal(err)

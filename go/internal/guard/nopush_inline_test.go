@@ -170,3 +170,127 @@ func TestMatchInlineGhWrite(t *testing.T) {
 		}
 	}
 }
+
+// pyInline wraps Python code in single quotes, the way an inline call passes it.
+func pyInline(code string) string { return "python3 -c '" + code + "'" }
+
+// TestInlineGhAPIMethodSameCall (T-0994): only a method of the same gh api call decides whether that call writes.
+func TestInlineGhAPIMethodSameCall(t *testing.T) {
+	clearTermsEnv(t)
+	denied := []string{
+		// the forms of the task record: the GET text belongs to later code
+		pyInline(`import os; os.system("gh api x -f a=b"); os.system("curl -X GET http://h")`),
+		pyInline(`import os; os.system("gh api x -f a=b"); print("-X GET"); exit(0)`),
+		// the same with other call shapes and separators
+		pyInline("import os\nos.system(\"gh api x -f a=b\")\nprint(\"-X GET\")"),
+		pyInline("c = \"gh api x -f a=b\"\nprint(\"-X GET\")"),
+		pyInline(`import subprocess as s; s.run(["gh","api","x","-f","a=b"]); print("--method GET")`),
+		pyInline(`import os; os.system("gh api x --input f; echo -X GET")`),
+		pyInline(`import os; os.system("gh api x -f a=b && echo -X GET")`),
+		pyInline(`import os; os.system("gh api x -f a=b | grep -X GET")`),
+		pyInline(`import os; os.system("gh api x -f a=b # -X GET")`),
+		pyInline(`import os; os.system("gh api x -f a=b\necho -X GET")`),
+		pyInline(`import os; os.system("gh api x -f a=b" + "; echo -X GET")`),
+		pyInline(`c = ["gh api x -f a=b", "echo -X GET"]`),
+		`perl -e 'system "gh api x -f a=b" and print "-X GET"'`,
+		`perl -e 'system(q(gh api x -f a=b)); print "-X GET"'`,
+		`node -e 'require("child_process").execFileSync("gh", ["api","x","-f","a=b"]); console.log("-X GET")'`,
+		// the write method (or body) stands before the api word
+		pyInline(`import os; os.system("gh -X POST api x")`),
+		pyInline(`import os; os.system("gh --method=DELETE api x")`),
+		pyInline(`import os; os.system("gh -XPUT api x")`),
+		pyInline(`import os; os.system("gh -f a=b -X PATCH api x")`),
+		pyInline(`import os; os.system("gh -f a=b api x")`),
+		pyInline(`import subprocess as s; s.run(["gh","-X","POST","api","x"])`),
+		pyInline(`import os; os.system("gh -H \"Accept: a/b\" -X POST api x")`),
+		pyInline(`import os; os.system("gh --jq \"\" -X POST api x")`),
+		pyInline(`import subprocess as s; s.run(["gh"] + ["-X","POST","api","x"])`),
+		pyInline(`import os; os.system("gh" + " -X POST api x")`),
+		pyInline("import os; os.system(\"gh \\\\\\n -X POST api x\")"),
+		// gh inside shell quotes, quote operators, blocks, joined literals and callbacks
+		pyInline(`import os; os.system("bash -c \"gh api x -f a=b\"; curl -X GET http://h")`),
+		pyInline("import os; os.system(\"a=`gh api x -f a=b`; curl -X GET http://h\")"),
+		pyInline(`import os; os.system("\"gh\" api x -f a=b; curl -X GET http://h")`),
+		pyInline(`import os; os.system("gh" + " api x -f a=b; echo -X GET")`),
+		`perl -e 'if (1) { system "gh","api","x","-f","a=b" or print "-X GET"; }'`,
+		`perl -e 'system q{gh api x -f a=b} and print "-X GET"'`,
+		`node -e 'require("child_process").execFile("gh",["api","x","-f","a=b"],()=>{console.log("-X GET")})'`,
+		// comments: not a word of the call, and their quotes open nothing
+		pyInline("import subprocess as s\ns.run([\"gh\",\"api\",\"x\",\"-f\",\"a=b\", # not -X GET\n])"),
+		pyInline("# one ` here\nimport os\nos.system(\"gh api x -f a=b\"); print(\"-X GET\")"),
+		"python3 - <<'E'\nimport subprocess as s\ns.run([\"gh\",\"api\",\"x\", # don't\n\"-f\",\"a=b\"]); print(\"-X GET\")\nE",
+		pyInline(`import os; os.system("gh api repos/o/gh/x -f a=b; echo -X GET")`), // a gh word in the endpoint
+		pyInline(`import os; os.system("gh -H \"X-Note: status\" -X POST api x")`),  // a value that names a gh command
+		pyInline(`import subprocess as s; s.run(["gh","-q","run","-X","POST","api","x"])`),
+		"perl -e 'system \"gh\", \"api\", \"x\",\n \"-f\", \"a=b\"; print \"-X GET\";'",
+		pyInline("import os; os.system(\"gh api x -f a=b\" # not -X GET\n \"\")"),
+		// refused before T-0994 and still refused: the method is after the endpoint or in later code
+		pyInline(`import os; os.system("gh api x -f a=b -X POST")`),
+		pyInline(`import os; os.system("gh api -X GET y; gh api x -f a=b")`),
+		pyInline(`import os; os.system("gh api x"); print("-X POST")`),
+		pyInline(`import os; os.system("gh api x"); print("-f")`),
+	}
+	allowed := []string{
+		pyInline(`import os; os.system("gh api -X GET x -f a=b")`),
+		pyInline(`import os; os.system("gh api --method GET x -f a=b")`),
+		pyInline(`import os; os.system("gh api x -f a=b --method=get")`),
+		pyInline(`import os; os.system("gh -X GET api x -f a=b")`),
+		pyInline(`import os; os.system("gh api x"); os.system("curl -f -X GET http://h")`),
+		pyInline(`import os; os.system("gh api x -f \"q=a;b&c\" -X GET")`),
+		pyInline(`import os; os.system("gh api x -f a=b 2>&1 -X GET")`),
+		pyInline(`import os; os.system("gh api x -f a=b \\\n -X GET")`),
+		pyInline(`import os; os.system("gh api x -f a=" + v + " -X GET")`),
+		pyInline("import os\nos.system(\"\"\"gh api x -f \"a=b;c\" -X GET\"\"\")"),
+		pyInline("import subprocess as s\ns.run([\"gh\", \"api\", \"x\",\n  \"-f\", \"a=b;c)\",\n  \"-X\", \"GET\"])"),
+		pyInline("import subprocess as s\ns.run([gh, \"api\", \"x\",\n  \"-f\", \"a=b\",\n  \"-X\", \"GET\"])"),
+		pyInline(`import subprocess as s; s.run(["gh","api","x","-f","a=b"] + ["-X","GET"])`),
+		pyInline("c = [\"gh\", \"api\", \"x\",\n  \"-f\", \"a=b\",  # the query; text\n  \"-X\", \"GET\"]"),
+		`perl -e 'system(q(gh api x -f a=b -X GET))'`,
+		`perl -e 'system q{gh api x -f a=b -X GET}'`,
+		pyInline(`import os; os.system("gh api repos/o/gh/x -f a=b -X GET; gh pr view 1")`),
+		// statements over several lines, comments, escapes, joined brackets and f-strings
+		"node -e 'const c = \"gh api x -f a=b\" +\n  \" -X GET\"; run(c)'",
+		"node -e 'const c = \"gh api x -f a=b\"\n  + \" -X GET\"; run(c)'",
+		"perl -e 'system \"gh\", \"api\", \"x\", \"-f\", \"a=b\",\n  \"-X\", \"GET\";'",
+		pyInline("import os; os.system(\"gh api x -f a=b\"  # query, text\n  \" -X GET\")"),
+		pyInline("import os; os.system(\"gh api x -f a=b\" +  # query, then method\n  \" -X GET\")"),
+		pyInline("import os; os.system(\"\"\"gh api x -f a=b \\\\\n -X GET\"\"\")"),
+		pyInline(`import os; os.system("gh api x -f a=b\;c -X GET")`),
+		"python3 - <<'E'\nimport os\nos.system(\"\"\"# don't cache\ngh api x -f 'a=b' -X GET\"\"\")\nE",
+		pyInline(`import subprocess as s, shlex; s.run(shlex.split("gh api x -f a=b") + ["-X","GET"])`),
+		pyInline(`import os; os.system(("gh api x -f a=b") + " -X GET")`),
+		pyInline(`import subprocess as s; s.run(("gh","api","x","-f","a=b") + ("-X","GET"))`),
+		pyInline(`import os; os.system(f"gh api x -f a={d["k"]} -X GET")`),
+		pyInline(`import os; os.system(f"gh api x -f a={n & 1} -X GET")`),
+		pyInline(`import os; os.system("bash -c \"gh api x -f \\\"a=b;c\\\" -X GET\"")`),
+		pyInline(`import os; os.system("gh api x -f a=b >| out -X GET")`),
+		pyInline(`import os; os.system("gh api x -f a=" + d["k"] + " -X GET")`),
+		pyInline(`import os; os.system("gh api x -f a=" + f("v; w") + " -X GET")`),
+		pyInline(`import os; os.system("v=\"$(gh api x -f \"a=b;c\" -X GET)\"")`),
+		pyInline(`import os; os.system("bash -c \"gh api x -f a=b -X GET\"")`),
+		pyInline(`import os; os.system("gh -R o/r pr view 1 --jq \"api -X POST\"")`),
+		`ruby -e 'system("gh api x -f #{kv} -X GET")'`,
+		"node -e 'run(`gh api x -f a=${v || 1} -X GET`)'",
+		`node -e 'require("child_process").execFile("gh",["api","x","-f","a=b"].concat(["-X","GET"]),()=>{})'`,
+		`node -e 'require("child_process").execFileSync("gh", ["api","x","-f","a=b","-X","GET"])'`,
+	}
+	for _, role := range []string{"qa", "reviewer", "pm"} {
+		for _, cmd := range denied {
+			if exitOf(Check(cmd, t.TempDir(), role, false)) != 2 {
+				t.Errorf("%s: %q not refused", role, cmd)
+			}
+		}
+		for _, cmd := range allowed {
+			if err := Check(cmd, t.TempDir(), role, false); err != nil {
+				t.Errorf("%s: %q refused: %v", role, cmd, err)
+			}
+		}
+	}
+	for _, role := range []string{"coder", "judge"} { // the scan is for the no-push roles only
+		for _, cmd := range denied[:2] {
+			if err := Check(cmd, t.TempDir(), role, false); err != nil {
+				t.Errorf("%s: %q: %v", role, cmd, err)
+			}
+		}
+	}
+}

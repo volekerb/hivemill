@@ -146,6 +146,10 @@ func TestOwnerPlainApprovalRunsSingleProposal(t *testing.T) {
 	if status != "answered" || by != "owner" || !strings.Contains(answer, `owner (via boss): "yes"`) || !strings.Contains(answer, "ran `hivemill config judge_budget_usd 7`") {
 		t.Fatalf("recorded: %s %s %q", status, by, answer)
 	}
+	var ran string
+	if err := db.QueryRow("SELECT action_ran FROM hm_asks WHERE id=?", n).Scan(&ran); err != nil || ran != answer {
+		t.Fatalf("the marker of the command that ran is %q, want the recorded answer %q: %v", ran, answer, err)
+	}
 	alerts, _ := os.ReadFile(filepath.Join(os.Getenv("FACTORY_HOME"), "logs", "alerts.log"))
 	if !strings.Contains(string(alerts), "boss recorded your answer to #"+n) || !strings.Contains(string(alerts), "ran `hivemill config judge_budget_usd 7`") {
 		t.Fatalf("owner not alerted: %s", alerts)
