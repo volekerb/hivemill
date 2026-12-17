@@ -82,6 +82,34 @@ func isArchivePyModule(mod string) bool {
 	return mod == "zipfile" || mod == "tarfile" || mod == "zipfile.__main__" || mod == "tarfile.__main__"
 }
 
+// isArName is ar and its sibling front ends (T-0953 item 2): ar, gcc-ar, llvm-ar, each with an optional version suffix
+// (gcc-ar-12, llvm-ar-17).
+func isArName(s string) bool {
+	for _, base := range []string{"gcc-ar", "llvm-ar", "ar"} {
+		rest, ok := strings.CutPrefix(s, base)
+		if !ok {
+			continue
+		}
+		if rest == "" {
+			return true
+		}
+		if base == "ar" { // plain ar takes no version suffix
+			return false
+		}
+		v, ok := strings.CutPrefix(rest, "-")
+		if !ok || v == "" {
+			return false
+		}
+		for _, r := range v {
+			if r != '.' && !isDecimal(r) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
 // isPythonName is re.match(r"^python[\d.]*$", s).
 func isPythonName(s string) bool {
 	s = strings.TrimSuffix(s, "\n")
@@ -246,6 +274,10 @@ func (a *Analyzer) archiveExtract(name string, rest []string) (bool, error) {
 			return false, blockf("`" + name + " -c` code that extracts an archive cannot be bounded (it may write .git/config or hooks): " +
 				why + "; use unzip -d or tar -C")
 		}
+		for modSet && mod == "runpy" && k < len(args) { // T-1041: `-m runpy <module>` runs <module> as -m would
+			mod = args[k]
+			k++
+		}
 		if modSet && isArchivePyModule(mod) {
 			for j := k; j < len(args); j++ {
 				if args[j] == "-e" || args[j] == "--extract" {
@@ -256,12 +288,12 @@ func (a *Analyzer) archiveExtract(name string, rest []string) (bool, error) {
 				}
 			}
 		}
-	case name == "ar":
+	case isArName(name):
 		var ops, outs []string
 		k, opseen := 0, false
 		for _, x := range args {
 			if strings.HasPrefix(x, "@") { // T-0808 F3: a response file adds options the hook cannot see, even as an option value
-				return false, blockf("`ar @file`: the response file's options cannot be inspected; pass the options on the command line")
+				return false, blockf("`" + name + " @file`: the response file's options cannot be inspected; pass the options on the command line")
 			}
 		}
 		for k < len(args) {

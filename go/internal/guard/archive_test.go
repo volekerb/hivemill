@@ -158,3 +158,22 @@ func TestNoPushGitFileOtherRolesUnchanged(t *testing.T) {
 		}
 	}
 }
+
+// T-1041, T-0953 item 2: the module-launcher form of the archive modules and the sibling archive tools follow the archive
+// rule; listing and plain extraction into an ordinary scratchpad folder stay allowed.
+func TestArchiveLauncherAndSiblingTools(t *testing.T) {
+	a := newArchiveFix(t)
+	s, git, o := a.scratch, a.repo+"/.git", a.out
+	a.expect(t, noPushRolesList, s, 2,
+		"python3 -m runpy zipfile -e a.zip "+git, "python3 -m runpy tarfile -e a.tar "+git,
+		"python3 -m runpy zipfile.__main__ -e a.zip "+git, "python3 -Im runpy tarfile --extract a.tar "+git,
+		"python3 -m runpy runpy zipfile -e a.zip "+git, "python3 -m runpy zipfile -e a.zip",
+		"gcc-ar @opts", "llvm-ar @opts", "gcc-ar x @opts a.a", "llvm-ar-17 @opts", "gcc-ar-12 @opts",
+		"gcc-ar x --output="+git+" a.a", "llvm-ar x --output="+git+" a.a", "gcc-ar x a.a")
+	a.expect(t, noPushRolesList, a.repo, 2, "llvm-ar x a.a")
+	a.expect(t, noPushRolesList, s, 0,
+		"python3 -m runpy json.tool", "python3 -m runpy zipfile -l a.zip", "python3 -m runpy zipfile -e a.zip "+o,
+		"python3 -m runpy tarfile -e a.tar "+o, "gcc-ar t a.a", "llvm-ar t a.a", "gcc-ar x --output="+o+" a.a",
+		"llvm-ar x --output="+o+" a.a", "gcc-ar rcs lib.a x.o")
+	a.expect(t, noPushRolesList, o, 0, "llvm-ar x a.a")
+}
