@@ -400,6 +400,11 @@ func (a *Analyzer) script(text string, depth int) error {
 					curQ = map[int]bool{}
 				}
 				curQ[len(cur)] = true
+				if IsPunct(tok) { // a quoted or escaped paren is a plain word to the shell (T-2540)
+					cur = append(cur, tok)
+					i++
+					continue
+				}
 			}
 			if anyOf(cur, func(w string) bool { return pyBasename(w) == "find" }) {
 				cur = append(cur, tok) // find's expression goes on: -exec ls {} ';' -delete, \( -name x \) -delete

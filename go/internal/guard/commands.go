@@ -1392,7 +1392,8 @@ func (a *Analyzer) shell(rest []string, depth int, piped bool, hstrs []string) e
 	inh := a.inherit // T-2540: the stdin of the shell's enclosing group (set by cmd)
 	a.inherit = nil
 	i := 0
-	noexec := false // -n: read the script and check its syntax, run nothing
+	noexec := false      // -n: read the script and check its syntax, run nothing
+	stdinScript := false // -s: read the script from stdin even with positional arguments (T-2540)
 loop:
 	for i < len(rest) {
 		x := rest[i]
@@ -1413,6 +1414,9 @@ loop:
 			if !strings.HasPrefix(x, "--") && strings.Contains(x[1:], "n") && !strings.ContainsAny(x[1:], "oO") {
 				noexec = true
 			}
+			if !strings.HasPrefix(x, "--") && strings.Contains(x[1:], "s") && !strings.ContainsAny(x[1:], "oO") {
+				stdinScript = true
+			}
 			if x == "-o" || x == "-O" || x == "--rcfile" || x == "--init-file" {
 				i++
 			}
@@ -1426,7 +1430,7 @@ loop:
 			return err
 		}
 	}
-	if i >= len(rest) && inh != nil { // T-2540: the shell reads its script from the enclosing group's stdin
+	if (i >= len(rest) || stdinScript) && inh != nil { // T-2540: the shell reads its script from its stdin
 		if inh.proc {
 			return blockf("shell reading a process substitution: content cannot be inspected")
 		}

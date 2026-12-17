@@ -187,6 +187,15 @@ func TestGroupStdinReviewFollowups(t *testing.T) {
 		"{ echo \"" + push + "\"; } > >(python3)",
 		"{ x=$(python3); } < <(echo 'print(1)')",
 		"{ bash; } < <(echo 'print(1)')",
+		"{ bash -s go.mod; } <<< 'git push'",
+		"{ sh -s -- go.mod; } <<< 'git push'",
+		"{ bash -s go.mod; } < <(echo ls)",
+		"sh -c python3 <<< \"" + push + "\"",
+		"echo \"" + push + "\" | sh -c python3",
+		// review round: quoted parens, and an inner command that opens the outer descriptor itself
+		hd("( python3 ; echo \")\" \"(\" )"),
+		"( python3 ; echo \\) \\( ) <<< \"" + push + "\"",
+		"{ { python3 < /dev/fd/63; } <<< x; } < <(echo 'print(1)')",
 	}
 	for _, role := range []string{"qa", "researcher"} {
 		for _, cmd := range refused {

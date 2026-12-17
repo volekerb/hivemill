@@ -93,7 +93,8 @@ func groupStdin(cmds []pcmd, trail map[int]byte, procIn, otherIn map[int]bool, h
 				out[m] = o
 			}
 			o.texts = append(o.texts, g.texts...)
-			o.proc = o.proc || (g.proc && !(masked && shield[m]))
+			// a command with an input redirect of its own may read the outer descriptor (`< /dev/fd/63`): never shielded
+			o.proc = o.proc || (g.proc && !(masked && shield[m] && !otherIn[m] && !procIn[m]))
 		}
 	}
 	// pop closes the top frame with closer at cmds[end]; holder is the command its redirects landed on.
@@ -325,7 +326,7 @@ func splitCloseRedirect(toks []string, pwords map[string]string) []string {
 // groupWordsQuotable are the words groupStdin reads as group syntax; quoted or escaped, the shell reads each as a
 // plain word (T-2540).
 var groupWordsQuotable = set("{", "}", "done", "fi", "esac", "while", "until", "for", "select", "if", "case",
-	"function", "coproc", "then", "else", "elif", "do", "time", "!", "in")
+	"function", "coproc", "then", "else", "elif", "do", "time", "!", "in", "(", ")", "((", "))", "<(", ">(")
 
 // markGroupWords replaces each word that holds a quote or a backslash and whose dequoted value is a group word with a
 // sentinel word (T-2540): shlex drops quote state, and groupStdin must not read `"}"` or `\{` as a group closer or
@@ -408,11 +409,16 @@ func procStdinProgram(name string, rest []string) bool {
 	return stdinProgram(name, rest)
 }
 
-// shellStdin is the enclosing-group stdin a shell command passes on (T-2540): a sh -c script's commands inherit it, and
-// a shell reading its script from stdin reads it. The shell's own heredocs and here-strings are scanned by shell().
+// shellStdin is the stdin a shell command passes on (T-2540): its own heredocs, here-strings and echo|printf|cat pipe
+// text, the stdin of its enclosing groups, and whether a process substitution feeds it. A sh -c script's commands
+// inherit it, and a shell reading its script from stdin reads it.
 func shellStdin(ch *stdinChannel) *groupIn {
-	if ch == nil || (len(ch.group) == 0 && !ch.proc) {
+	if ch == nil || (len(ch.hs) == 0 && ch.pipe == "" && !ch.proc) {
 		return nil
 	}
-	return &groupIn{texts: ch.group[:len(ch.group):len(ch.group)], proc: ch.proc}
+	texts := append([]string{}, ch.hs...)
+	if ch.pipe != "" {
+		texts = append(texts, ch.pipe)
+	}
+	return &groupIn{texts: texts, proc: ch.proc}
 }
