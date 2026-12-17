@@ -91,6 +91,11 @@ func TestEvalJudgeOnlyRedCI(t *testing.T) {
 	g.r.gated(g.run)
 	g.judged(t, "RED")
 	g.judged(t, "failed checks: unit")
+	// a red note left by a held judge start is dropped once CI turns green
+	k := newJudgeOnlyFake(t, "none", true)
+	k.run.CINote = "RED on head stale"
+	k.r.gated(k.run)
+	k.judged(t, "gate_cmd exited 0")
 	// pending CI still waits: no judge, no session
 	h := newJudgeOnlyFake(t, "pr", true)
 	h.checks = `[{"__typename":"CheckRun","name":"unit","status":"IN_PROGRESS","conclusion":""}]`

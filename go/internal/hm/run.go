@@ -1302,6 +1302,7 @@ func (r *Runner) gated(run *Run) {
 				r.ciRed(run, rows)
 			}
 		case "green":
+			run.CINote = "" // a red or conflict note from a held judge start no longer holds
 			r.startJudge(run)
 		default:
 			// in a pass, running Actions checks over budget are re-run (trackFlow); the rest alert the owner, and so does
