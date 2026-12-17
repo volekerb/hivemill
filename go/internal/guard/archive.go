@@ -102,8 +102,9 @@ func isArName(s string) bool {
 }
 
 // pyLauncherModules run another module given later on their command line (T-1041): `-m cProfile -m zipfile ...`,
-// `-m pdb -m zipfile ...`, `-m trace --module zipfile ...`. runpy takes the module as its first argument.
-var pyLauncherModules = set("cProfile", "profile", "pdb", "trace", "profiling.tracing", "profiling.sampling")
+// `-m pdb -m zipfile ...`, `-m trace --module zipfile ...`, `-m coverage run -m zipfile ...`. runpy takes the module as
+// its first argument.
+var pyLauncherModules = set("cProfile", "profile", "pdb", "trace", "profiling.tracing", "profiling.sampling", "coverage")
 
 // pyLaunchTarget is a module a launcher may run that the archive rule follows: an archive module or another launcher.
 func pyLaunchTarget(m string) bool {
@@ -327,7 +328,7 @@ func (a *Analyzer) archiveExtract(name string, rest []string) (bool, error) {
 			x := args[k]
 			k++
 			switch {
-			case x == "-X" || x == "--format" || x == "--rsp-quoting": // llvm-ar: the value is the next argument
+			case x == "-X" || x == "--format" || x == "--rsp-quoting" || x == "--record-libdeps": // the value is the next argument
 				if k < len(args) {
 					ops = append(ops, args[k]) // still scanned for x, so the value never hides an operation word
 				}
