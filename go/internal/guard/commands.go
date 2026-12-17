@@ -816,6 +816,9 @@ func (a *Analyzer) cmd(words []string, depth int, piped, inLoose bool, hstrs, en
 		return err
 	}
 	if a.noPush() {
+		if err := a.versionedInterpNoPush(name, rest, a.activeStdin(stdin, piped, hstrs)); err != nil {
+			return err
+		}
 		ex, err := a.archiveExtract(name, rest)
 		if err != nil {
 			return err

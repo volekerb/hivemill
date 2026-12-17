@@ -32,6 +32,9 @@ func stdinProgram(name string, rest []string) bool {
 	if strings.HasPrefix(name, "nodejs") {
 		iname = "node"
 	}
+	if !strings.HasSuffix(name, "\n") { // pypy and jruby take python and ruby options (T-2522)
+		iname = inlineInterpFamily(name)
+	}
 	si, ci, unknown := InterpArgs(iname, rest)
 	if unknown {
 		return true
