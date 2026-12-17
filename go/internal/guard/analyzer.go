@@ -50,6 +50,7 @@ type Analyzer struct {
 	ranFactory       bool
 	scrubWithFactory string
 	pipeSrc          string // set in script() for echo|printf|cat pipe literals (T-0882)
+	scriptDepth      int    // depth of the script() call being analysed (T-2537: the stdin-as-data relief is top level only)
 
 	downloadScans     map[string]downloadScan // T-2527: the last substDownloads result of each download tool
 	downloadScanCount int                     // how many texts substDownloads scanned
@@ -285,6 +286,9 @@ func (a *Analyzer) script(text string, depth int) error {
 	if depth > MaxDepth {
 		return blockf("nesting too deep")
 	}
+	outer := a.scriptDepth
+	a.scriptDepth = depth
+	defer func() { a.scriptDepth = outer }()
 	if depth == 0 {
 		a.text = text
 		if !a.HQ { // a redirect whose target is built by a substitution and ends in a protected name

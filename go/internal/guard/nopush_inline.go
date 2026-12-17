@@ -1,6 +1,10 @@
 package guard
 
-import "strings"
+import (
+	"os"
+	"regexp"
+	"strings"
+)
 
 // T-0789 (worker-guard.py:interp_inline_push): NO_PUSH_ROLES may not run inline interpreter code that names `git`
 // and `push` as words, or a gh write. Incomplete by design (defense in depth, string obfuscation beats it).
@@ -35,6 +39,192 @@ func digitsDots(s string) bool {
 	return true
 }
 
+// stdinDataModules are the python -m modules known to read stdin as data only (they parse, encode or print it and
+// run none of it), so stdin piped to them is not a program (T-2537). Any other module may run what it reads (pickle,
+// doctest, code, pdb, timeit setup code) and keeps the stdin scan.
+var stdinDataModules = set("json", "json.tool", "base64", "gzip", "tokenize", "ast", "quopri", "uu")
+
+// interpStdinEnv names, per interpreter family, the variables that turn its stdin back into code (an interactive or
+// debugger mode, preloaded modules or options, a module search path): when the command line or the environment names
+// one of the family's variables, the stdin scan stays.
+var interpStdinEnv = map[string][]string{
+	"python": {"PYTHONINSPECT", "PYTHONSTARTUP", "PYTHONPATH", "PYTHONHOME", "PYTHONUSERBASE", "PYTHONWARNINGS",
+		"PYTHON_PRESITE"},
+	"perl": {"PERL5OPT", "PERL5DB", "PERLDB_OPTS", "PERL5LIB", "PERLLIB"},
+	"ruby": {"RUBYOPT", "RUBYLIB", "JRUBY_OPTS", "JAVA_TOOL_OPTIONS", "JAVA_OPTS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS",
+		"RUBYGEMS_GEMDEPS", "GEM_HOME", "GEM_PATH", "JAVA_HOME", "JAVACMD", "JRUBY_HOME"},
+	"node": {"NODE_OPTIONS", "NODE_PATH"},
+}
+
+// envSourceWords are command words that can set variables the command text does not name (a sourced file, eval, a
+// dynamic export) or make the interpreter's name run something else (a function, alias or hash entry, a substituting
+// wrapper); envSourceText are text forms that can (a startup file, any expansion, a function definition, a search
+// path, a brace, glob or backslash form that can build a name). Either keeps the stdin scan.
+var (
+	envSourceWords = set(".", "source", "eval", "export", "declare", "typeset", "readonly", "local", "set", "function",
+		"alias", "hash", "xargs", "enable", "builtin", "uv", "uvx", "dotenv", "env-cmd", "direnv")
+	envSourceText = []string{"BASH_ENV", "ZDOTDIR", "$", "`", "<(", "ENV=", "PATH=", "{", "\\", "*", "?", "["}
+	reFuncParens  = regexp.MustCompile(`\(\s*\)`)
+)
+
+// attachedCodeFlags are the switches that may come before an attached code letter in one word (perl -neCODE).
+var attachedCodeFlags = map[string]string{"perl": "anpslw", "ruby": "anpslw", "node": ""}
+
+// safeCodeWords are the only identifiers attached code may use for its stdin to count as data (it prints or
+// measures what it reads); safeCodeChars are the only other characters. Anything else (a string eval, a command
+// runner, a method lookup, a sigil, a substitution) keeps the stdin scan (T-2537).
+var safeCodeWords = set("_", "print", "puts", "say", "p", "console", "log", "chomp", "chop", "length", "size", "uc", "lc",
+	"upcase", "downcase", "toUpperCase", "toLowerCase", "trim", "strip")
+
+const safeCodeChars = " .,;:'\"()$_+-*0123456789"
+
+var reCodeWord = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*`)
+
+// interpStdinEnvSet reports whether the command line or the environment names a variable of interpStdinEnv for
+// family, or the command line can set variables it does not name. Only the top-level command line is in a.text, so
+// a command inside a script file or a nested shell (scriptDepth > 0) always counts as set.
+func (a *Analyzer) interpStdinEnvSet(family string) bool {
+	if a.scriptDepth > 0 {
+		return true
+	}
+	for _, f := range envSourceText {
+		if strings.Contains(a.text, f) {
+			return true
+		}
+	}
+	if reFuncParens.MatchString(a.text) {
+		return true // a function definition may take the interpreter's name
+	}
+	t := strings.NewReplacer("'", "", "\"", "", "\\", "").Replace(a.text)
+	for _, w := range strings.FieldsFunc(t, func(r rune) bool { return strings.ContainsRune(" \t\n;|&()", r) }) {
+		if in(envSourceWords, w) {
+			return true
+		}
+		if k := strings.LastIndexByte(w, '/'); k >= 0 && inlineCodeInterp(w[k+1:]) {
+			return true // an interpreter run by path may be any program planted there
+		}
+	}
+	for _, n := range interpStdinEnv[family] {
+		if _, ok := os.LookupEnv(n); ok || hasWordToken(t, n) {
+			return true
+		}
+	}
+	return false
+}
+
+// attachedCodeIsData reports whether attached inline code can be trusted to treat its stdin as data: it uses only
+// safeCodeWords and safeCodeChars.
+func attachedCodeIsData(code string) bool {
+	for _, w := range reCodeWord.FindAllString(code, -1) {
+		if !in(safeCodeWords, w) {
+			return false
+		}
+	}
+	for _, r := range reCodeWord.ReplaceAllString(code, "") {
+		if !strings.ContainsRune(safeCodeChars, r) {
+			return false
+		}
+	}
+	return true
+}
+
+// stdinIsData reports whether interpreter family takes its program from attached inline code (-eCODE, -neCODE,
+// --eval=CODE) or a python module of stdinDataModules, so that its stdin is data and not the program (T-2537). It
+// reads the options before the script operand only, and answers false for anything it does not know, for an
+// interactive or debugger switch, a preloaded module and code that can run its input: the stdin scan then stays.
+func stdinIsData(family string, rest []string) bool {
+	if family == "python" {
+		return pyModuleProgram(rest)
+	}
+	spec, ok := interpOpts[family]
+	if !ok {
+		return false
+	}
+	data, noGems := false, family != "ruby"
+	for i := 0; i < len(rest); i++ {
+		a := rest[i]
+		if a == "--" || a == "-" || !strings.HasPrefix(a, "-") {
+			break
+		}
+		if family == "ruby" && a == "--disable-gems" {
+			noGems = true // rubygems would load default gems from a user gem directory an agent can write
+			continue
+		}
+		switch {
+		case family == "node" && (a == "-i" || a == "--interactive" || in(spec.value, a) && a != "--input-type" &&
+			a != "--stack-size" || strings.HasPrefix(a, "--require=") || strings.HasPrefix(a, "--import=") ||
+			strings.HasPrefix(a, "--loader=") || strings.HasPrefix(a, "--experimental-loader=")):
+			return false // the REPL reads stdin as code; a preloaded module may
+		case family == "perl" && (strings.HasPrefix(a, "-M") || strings.HasPrefix(a, "-m")):
+			return false // a preloaded module may read stdin as code
+		case family == "ruby" && strings.HasPrefix(a, "-r"):
+			return false // a required library (debug, irb) may read stdin as code
+		case (family == "perl" || family == "ruby") && strings.HasPrefix(a, "-I"), family == "ruby" && strings.HasPrefix(a, "-C"):
+			return false // a module search path (or directory) ahead of the system one may load a planted file
+		case strings.HasPrefix(a, "--"):
+			if k := strings.IndexByte(a, '='); k > 0 && in(spec.longCode, a[:k]) && k+1 < len(a) {
+				if !attachedCodeIsData(a[k+1:]) {
+					return false
+				}
+				data = true
+			} else {
+				return false // an unmodelled long option (--env-file) may preload code
+			}
+		case in(spec.value, a):
+			i++
+		default:
+			runes := []rune(a)
+			for j := 1; j < len(runes); j++ {
+				if family == "perl" && runes[j] == 'd' {
+					return false // the debugger (-d, -wd) reads its commands on stdin
+				}
+				if in(spec.code, string(runes[j])) {
+					if j+1 < len(runes) {
+						if !attachedCodeIsData(string(runes[j+1:])) {
+							return false
+						}
+						data = true
+					}
+					break
+				}
+				if !strings.ContainsRune(attachedCodeFlags[family], runes[j]) {
+					return false // a switch this scan does not model may take a debugger or a module
+				}
+			}
+		}
+	}
+	return data && noGems
+}
+
+// pyModuleProgram reports whether python's options run a module of stdinDataModules (-m mod, -mmod) with -I (without
+// it sys.path starts with the current directory, where a local file of that name can run stdin) and -S (without it
+// the site module runs .pth files and sitecustomize from writable site directories) and with no -i (which reads stdin as code after the module) and no -W or -X (a warning filter imports a module by name).
+func pyModuleProgram(rest []string) bool {
+	isolated, noSite := false, false
+	for i := 0; i < len(rest); i++ {
+		a := rest[i]
+		if a == "--" || a == "-" || !strings.HasPrefix(a, "-") || strings.HasPrefix(a, "--") {
+			return false
+		}
+		for j := 1; j < len(a); j++ {
+			ch := a[j]
+			if ch == 'm' {
+				mod := a[j+1:]
+				if mod == "" && i+1 < len(rest) {
+					mod = rest[i+1]
+				}
+				return isolated && noSite && in(stdinDataModules, mod)
+			}
+			if ch == 'i' || !in(PyFlags, string(ch)) {
+				return false
+			}
+			isolated = isolated || ch == 'I'
+			noSite = noSite || ch == 'S'
+		}
+	}
+	return false
+}
+
 // versionedInterpNoPush runs the no-push inline-code and stdin scans for the inline-code interpreter names that the
 // interpreterFull dispatch in cmd never reaches (a version suffix, pypy, jruby). Names interpreterFull accepts are
 // scanned there and skipped here.
@@ -45,7 +235,7 @@ func (a *Analyzer) versionedInterpNoPush(name string, rest []string, ch stdinCha
 	if err := a.interpInlinePush(name, rest); err != nil {
 		return err
 	}
-	if !stdinProgram(name, rest) {
+	if !a.stdinProgram(name, rest) {
 		return nil
 	}
 	if ch.proc { // T-2493: same refusal as the interpreter branch in commands.go

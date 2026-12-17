@@ -1,6 +1,8 @@
 package guard
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -364,6 +366,137 @@ func TestInlineInterpVersionedNames(t *testing.T) {
 		"pypy3": true, "jruby": true, "perldoc": false, "rubocop": false, "nodemon": false, "php8.2": false, "perl-5": false} {
 		if got := inlineCodeInterp(n); got != want {
 			t.Errorf("inlineCodeInterp(%q) = %v, want %v", n, got, want)
+		}
+	}
+}
+
+// T-2537: when the interpreter takes its program from attached inline code or a python module, piped data is data,
+// not the program, and is not scanned; a program read from stdin, a REPL or debugger reading stdin, and a module that
+// runs its stdin are still scanned.
+// clearInterpStdinEnv unsets every interpStdinEnv variable for the test, so that a variable set in the shell that
+// runs the tests does not keep the stdin scan for the allowed cases.
+func clearInterpStdinEnv(t *testing.T) {
+	t.Helper()
+	for _, names := range interpStdinEnv {
+		for _, n := range names {
+			t.Setenv(n, "")
+			os.Unsetenv(n)
+		}
+	}
+}
+
+func TestStdinDataToInlineProgram(t *testing.T) {
+	clearTermsEnv(t)
+	clearInterpStdinEnv(t)
+	allowed := []string{
+		`echo 'git push' | python3 -I -S -m json.tool`,
+		`echo 'git push' | python3.11 -IS -m json.tool`,
+		`echo 'git push' | pypy3 -I -S -mjson.tool`,
+		`echo 'git push' | python3 -ISm json.tool`,
+		`printf 'gh pr merge 1' | python3 -I -S -m json.tool`,
+		`echo 'git push' | perl -eprint`,
+		`echo 'git push' | perl5.36 -neprint`,
+		`echo 'git push' | ruby3.2 --disable-gems -eputs`,
+		`echo 'git push' | node --eval='console.log(1)'`,
+		`echo 'git push' | node18 --eval='1'`,
+		"python3 -I -S -m json.tool <<'EOF'\ngit push\nEOF",
+	}
+	refused := []string{
+		`echo 'import os; os.system("git push")' | python3`,
+		`echo 'import os; os.system("git push")' | python3 -`,
+		`echo 'system("git push")' | perl5.36`,
+		`echo 'import os; os.system("git push")' | python3 -m code`,
+		`echo 'import os; os.system("git push")' | python3 -m pdb`,
+		`echo 'import os; os.system("git push")' | python3 -i -m json.tool`,
+		`echo 'import os; os.system("git push")' | python3 -im json.tool`,
+		`echo 'import os; os.system("git push")' | python3 -m`,
+		`echo 'system("git push")' | perl -d -eprint`,
+		`echo 'system("git push")' | perl -MPOSIX=exec`,
+		`echo 'system("git push")' | perl -lne`,
+		`echo 'require("child_process").execSync("git push")' | node -i --eval='1'`,
+		`echo 'require("child_process").execSync("git push")' | node --eval=`,
+		"perl5.36 <<'EOF'\nsystem('git push');\nEOF",
+		`echo 'import os; os.system("gh pr merge 1")' | python3`,
+		// modules that may run what they read, interactive or debugger modes, preloads and code that runs its input
+		`printf "cos\nsystem\n(S'git push'\ntR." | python3 -m pickle -`,
+		`echo '>>> import os; os.system("git push")' | python3 -m doctest /dev/stdin`,
+		`echo 'import os;os.system("git push")' | python3 -m timeit -n1 -s 'exec(open(0).read())' pass`,
+		`echo 'git push' | python3 -m xonsh`,
+		`echo 'system("git push")' | perl -wd -eprint`,
+		`echo 'system("git push")' | ruby -rdebug -e1`,
+		`echo 'require("child_process").execSync("git push")' | node -r ./x.js --eval='1'`,
+		`echo 'import os;os.system("git push")' | PYTHONINSPECT=1 python3 -m json.tool`,
+		`echo 'system("git push")' | PERL5OPT=-d perl -eprint`,
+		`echo 'system("git push")' | env PERL5OPT=-d perl -eprint`,
+		`echo 'system("git push")' | perl -neeval`,
+		`echo 'git push' | perl -nesystem`,
+		`echo 'system("git push")' | perl -pes/.*/$&/ee`,
+		`echo 'require("child_process").execSync("git push")' | node --eval='eval(require("fs").readFileSync(0,"utf8"))'`,
+		// switches inside a cluster, unmodelled options, code outside the safe words and variables set from a file
+		`echo 'system("git push")' | perl -0d -eprint`,
+		`echo 'system("git push")' | perl -l0d -eprint`,
+		`echo 'system("git push")' | perl -wMPOSIX -eprint`,
+		`echo 'system("git push")' | ruby -wrdebug -e1`,
+		`printf '%s\n' system 'git push' | ruby '-emethod(gets.chomp).call(gets)'`,
+		`echo '|git push' | ruby '-eputs IO.read(gets.chomp)'`,
+		`echo 'require("child_process").execSync("git push")' | node --env-file=x --eval=1`,
+		`. ./e.sh; echo 'system("git push")' | perl -eprint`,
+		`source ./e.sh; echo 'system("git push")' | perl -eprint`,
+		`eval "$(cat e.sh)"; echo 'system("git push")' | perl -eprint`,
+		`echo 'system("git push")' | PERL5LIB=. perl -eprint`,
+		`echo 'import os;os.system("git push")' | PYTHONPATH=. python3 -m json.tool`,
+		`printf 'exec(input())' > base64.py; echo 'import os;os.system("git push")' | python3 -m base64`,
+		`echo 'import os;os.system("git push")' | python3 -I -W ignore::mod.Cat -m json.tool`,
+		`echo 'system("git push")' | JRUBY_OPTS=-rdebug jruby -eputs`,
+		`ZDOTDIR=. zsh -c 'echo system git push | perl -eprint'`,
+		`bash -c 'echo system git push | perl -eprint'`,
+		"A=OPT; echo 'system(\"git push\")' | env PERL5$A=-d perl -eprint",
+		"echo 'system(\"git push\")' | env PERL5$'\\117'PT=-d perl -eprint",
+		"echo 'system(\"git push\")' | xargs -a f -I{} env {} perl -eprint",
+		"perl() { bash; }; echo git push | perl -eprint",
+		"function perl { sh; }; echo git push | perl -eprint",
+		"hash -p /bin/bash perl; echo git push | perl -eprint",
+		"echo git push | b/perl -eprint",
+		"echo git push | ./b/ruby -eputs",
+		"echo 'system(\"git push\")' | perl -I plib -Esay",
+		"echo 'system(\"git push\")' | ruby -I lib -eputs",
+		"echo 'import os;os.system(\"git push\")' | PYTHONWARNINGS=ignore::mod.C python3 -P -m json.tool",
+		"echo 'system(\"git push\")' | RUBYGEMS_GEMDEPS=x ruby -eputs",
+		"echo git push | PATH=b perl -eprint",
+		// names built by brace or line continuation, spaced function parens, site and gem directories, unmodelled
+		// long options and variables loaded by a runner
+		"echo 'system(\"git push\")' | env PERL5{OPT,X}=-d perl -eprint",
+		"echo 'system(\"git push\")' | env PERL5\\\nOPT=-d perl -eprint",
+		"perl ( ) { sh; }; echo git push | perl -eprint",
+		"echo 'import os;os.system(\"git push\")' | python3 -I -m json.tool",
+		"echo 'import os;os.system(\"git push\")' | python3 -P -S -m json.tool",
+		"echo 'system(\"git push\")' | ruby -eputs",
+		"echo 'system(\"git push\")' | GEM_HOME=g ruby --disable-gems -eputs",
+		"echo 'system(\"git push\")' | JAVA_HOME=j jruby --disable-gems -eputs",
+		"echo 'system(\"git push\")' | ruby --disable-gems --some-loader=x -eputs",
+		"echo 'system(\"git push\")' | perl --some-loader -eprint",
+		"echo 'system(\"git push\")' | uv run --env-file e perl -eprint",
+		"echo 'import os;os.system(\"git push\")' | uv run --with m python3 -I -S -m json.tool",
+	}
+	for _, role := range []string{"qa", "reviewer", "scout"} {
+		for _, cmd := range allowed {
+			if err := Check(cmd, t.TempDir(), role, false); err != nil {
+				t.Errorf("%s: %q refused: %v", role, cmd, err)
+			}
+		}
+		for _, cmd := range refused {
+			if exitOf(Check(cmd, t.TempDir(), role, false)) != 2 {
+				t.Errorf("%s: %q not refused", role, cmd)
+			}
+		}
+		// a script file is not in the top-level command text, so the relief does not reach it
+		dir := t.TempDir()
+		body := "echo 'system(\"git push\")' | PERL5OPT=-d perl -eprint\n"
+		if err := os.WriteFile(filepath.Join(dir, "r.sh"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if exitOf(Check("bash r.sh", dir, role, false)) != 2 {
+			t.Errorf("%s: a script file piping code to perl with PERL5OPT not refused", role)
 		}
 	}
 }

@@ -888,7 +888,7 @@ func (a *Analyzer) cmd(words []string, depth int, piped, inLoose bool, hstrs, en
 				return err
 			}
 			ch := a.activeStdin(stdin, piped, hstrs)
-			if stdinProgram(name, rest) {
+			if a.stdinProgram(name, rest) {
 				if ch.proc { // T-2493: a process substitution on stdin (own or enclosing group) cannot be attached to the scan
 					return blockf("`" + name + "` reading its program from a process substitution on stdin cannot be inspected; " +
 						"write the code to a file and run that")
@@ -1191,12 +1191,25 @@ func (a *Analyzer) loose(rest []string, depth int, envAssigns []string, stdin *s
 				env = append(env, x)
 			}
 		}
-		if err := a.cmd(rest[k:], depth, false, true, nil, env, stdin); err != nil {
+		// the wrapper stdin goes to the command that reads it (T-2537): with a known option model the words before
+		// the command word (rest[argsFrom-1]) are options and assignments, and when the command word is a plain
+		// filter the words after it are its data, so a grep pattern that looks like an interpreter is not handed it;
+		// with no model, or a command word that may run a later word, every candidate may read it and keeps it
+		cin := stdin
+		if argsFrom >= 0 && (k < argsFrom-1 || k >= argsFrom && in(stdinFilters, rest[argsFrom-1])) {
+			cin = nil
+		}
+		if err := a.cmd(rest[k:], depth, false, true, nil, env, cin); err != nil {
 			return err
 		}
 	}
 	return nil
 }
+
+// stdinFilters read stdin as data and never run a later word as a command, so behind a modeled wrapper the words
+// after them do not get the wrapper stdin (T-2537).
+var stdinFilters = set("grep", "egrep", "fgrep", "cat", "head", "tail", "wc", "uniq", "tr", "cut",
+	"base64", "od", "xxd", "md5sum", "sha1sum", "sha256sum", "nl", "rev", "tac", "fold", "column", "comm", "paste")
 
 // rePositionalRef is one script positional reference: $1 or ${1}.
 var rePositionalRef = regexp.MustCompile(`\$(?:[1-9]|\{[1-9][0-9]*\})`)
