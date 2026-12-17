@@ -966,8 +966,7 @@ func (a *Analyzer) gitRunners(rest []string, depth int) error {
 	}
 	i := 0
 	for i < len(rest) && strings.HasPrefix(rest[i], "-") {
-		if rest[i] == "-C" || rest[i] == "-c" || rest[i] == "--git-dir" || rest[i] == "--work-tree" ||
-			rest[i] == "--namespace" || rest[i] == "--exec-path" {
+		if in(GitValueOpts, rest[i]) || rest[i] == "--attr-source" {
 			i += 2
 		} else {
 			i++
@@ -1013,7 +1012,7 @@ func (a *Analyzer) gitRunners(rest []string, depth int) error {
 	case "difftool":
 		// T-1143: difftool reads a value only for its own -t and -x. Any other short option goes to git diff whole,
 		// and the word after it is read again by difftool, so -O, -S and -G end their group without taking it.
-		return a.gitExecOpts(sub, args, 'x', "--extcmd", "t", "OSG", "dyg", []string{"--tool", "--rotate-to", "--skip-to"}, depth)
+		return a.gitExecOpts(sub, args, 'x', "--extcmd", "t", "OSG", "dyg", []string{"--tool"}, depth)
 	case "filter-branch":
 		return a.gitFilterBranch(args, depth)
 	}
@@ -1050,12 +1049,10 @@ func (a *Analyzer) gitFilterBranch(args []string, depth int) error {
 				k++
 			}
 		}
-		// A glob in an option value, or in a filter string of one word (the shape of an unquoted shell glob), could
-		// become other words or a file name that the script runs. Quoted filters with spaces keep their glob characters,
-		// unless the command text has a backslash, which can join an unquoted glob word across a space.
+		// The words arrive with their quotes removed, so a glob the shell expands cannot be told from a quoted one. A
+		// glob in a value could become other words or a file name that the script runs, so every glob is refused.
 		isCmd := in(filterBranchCmds, name)
-		unquotedGlob := !strings.ContainsAny(val, " \t\n") || strings.Contains(a.text, "\\")
-		if IsDynamic(val, true) || (hasGlob(val) && (!isCmd || unquotedGlob)) {
+		if IsDynamic(val, true) || hasGlob(val) {
 			return blockf("git filter-branch " + name + " " + pyRepr(val) + ": the value is dynamic and could become a " +
 				"filter that runs a command; write it literally")
 		}
@@ -1066,7 +1063,12 @@ func (a *Analyzer) gitFilterBranch(args []string, depth int) error {
 		if val != "" {
 			words = []string{val}
 		}
-		if err := a.gitInner("git filter-branch "+name, words, depth, false); err != nil {
+		// The script runs each filter in its temporary directory, not here: relative paths are not resolved.
+		ccwd, known, unres := a.ccwd, a.ccwdKnown, a.cwdUnres
+		a.ccwdKnown, a.cwdUnres = false, true
+		err := a.gitInner("git filter-branch "+name, words, depth, false)
+		a.ccwd, a.ccwdKnown, a.cwdUnres = ccwd, known, unres
+		if err != nil {
 			return err
 		}
 	}
