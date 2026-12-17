@@ -2116,6 +2116,18 @@ func (a *Analyzer) downloadTargets(name string, args []string, stdin stdinChanne
 		}
 		outs = append(outs, pages...)
 	}
+	joinN, joinBytes := 0, 0 // every name is checked again in each further directory, with the directory in front
+	for i, d := range dirs {
+		if i > 0 {
+			joinN += len(outs) + 1
+		}
+		if d != "" {
+			joinBytes += (len(outs) + 1) * (len(expand(d)) + 2)
+		}
+	}
+	if !budget.take(joinN, joinBytes) {
+		return nil, downloadTooMany
+	}
 	for _, d := range dirs {
 		if byURL {
 			if d == "" {
@@ -2132,9 +2144,15 @@ func (a *Analyzer) downloadTargets(name string, args []string, stdin stdinChanne
 			}
 		}
 	}
+	retro := a.Role == retroRole && !a.HQ
 	for _, t := range targets { // persistHit expands the brace groups of a name with no expansion left
 		if verdict != downloadRead {
 			break
+		}
+		if retro && strings.ContainsAny(t, "$`") { // the retro role expands the path a substitution resolves to
+			if r, ok := retroResolvePathExpr(retroPathExpr(t)); ok {
+				t = r
+			}
 		}
 		if strings.Contains(t, "{") && !strings.ContainsAny(t, "$`") {
 			if _, ok := braceExpandIn(t, &budget); !ok {

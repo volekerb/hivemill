@@ -947,6 +947,19 @@ func TestDownloadExpansionPerCommand(t *testing.T) {
 		c := chk{t}
 		c.allowed("cd /tmp/x && curl -O 'https://h/"+group(1000, "b")+"'", "coder", "/tmp")
 		c.blocked("curl -O 'https://h/$(echo "+pairs(30)+")'", retroRole, "/tmp")
+		if err := Check(`curl -o "$(printf %s /tmp/`+pairs(12)+`)" https://h/x`, "/tmp", retroRole, false); err == nil || !strings.Contains(err.Error(), "in one command") {
+			t.Errorf("retro: an oversized substitution name is not refused by the limit: %v", err)
+		}
+		c.allowed(`curl -o "$(printf %s /tmp/`+pairs(2)+`)" https://h/x`, retroRole, "/tmp")
+	})
+
+	t.Run("directories", func(t *testing.T) {
+		c := chk{t}
+		g400 := "-O 'https://h/" + group(400, "b") + "'"
+		c.allowed("curl --output-dir /tmp/d --output-dir /tmp/e "+g400, "coder", "/tmp")
+		c.blocked("curl --output-dir /tmp/d --output-dir /tmp/e --output-dir /tmp/f "+g400, "coder", "/tmp")
+		c.allowed("curl --output-dir '/tmp/"+strings.Repeat("x", 1<<16)+"' -O 'https://h/{a,b}'", "coder", "/tmp")
+		c.blocked("curl --output-dir '/tmp/"+strings.Repeat("x", 600<<10)+"' -O 'https://h/{a,b}'", "coder", "/tmp")
 	})
 
 	t.Run("per command", func(t *testing.T) {
