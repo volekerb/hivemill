@@ -159,6 +159,12 @@ func TestUvRunNestedAndStdinScanned(t *testing.T) {
 		"uv run --foo bar mytool fish --command 'git push'",
 		"uv run --foo bar mytool fish --command='git push'",
 		"uv run --foo bar " + script,
+		"F=.git/config; uv run --foo bar mytool bash -c 'F=x'; echo hi > $F", // the child's F stays in the child
+		"uv run --foo bar mytool fish -C true -c 'git push'",
+		"uv run --foo bar mytool fish --init-command=true --command 'git push'",
+		"uv run --foo bar mytool fish -Ctrue -c 'git push'",
+		"uv run --foo bar mytool fish -d 2 -c 'git push'",
+		"uv run --foo bar fish -C true <<< 'git push'", // init only: the program on stdin is still checked
 	}
 	stdin := []string{
 		"uv run python3" + heredoc, "uv run python3 -" + heredoc, "uv run --with x -- python3" + heredoc,
@@ -172,6 +178,7 @@ func TestUvRunNestedAndStdinScanned(t *testing.T) {
 		"uv run python3 <<'EOF'\nimport zipfile; zipfile.ZipFile('a').extractall('x')\nEOF",
 	}
 	allowed := []string{
+		"uv run --foo bar mytool fish -C true -c 'echo hi'",
 		"uv run --foo bar bash -c 'git status'",
 		"uv run --foo bar bash <<< 'echo hi'",
 		"uv run --cache-dir /tmp/c bash -euo pipefail -c 'git status'",
@@ -227,7 +234,8 @@ func TestUvRunNestedChainBounded(t *testing.T) {
 		strings.Repeat("uv run "+strings.Repeat("--a env ", 20), 5),
 		strings.Repeat("uv run "+strings.Repeat("--a bash -c x ", 20), 5),
 	}
-	for _, unit := range []string{"uv run --a uv ", "uv run --a uv uv ", "uv run --a b uv --c uv ", "uvx --a uvx ", "uv run --a env --b bash "} {
+	for _, unit := range []string{"uv run --a uv ", "uv run --a uv uv ", "uv run --a b uv --c uv ", "uvx --a uvx ", "uv run --a env --b bash ",
+		"uv run --a /usr/bin/uv ", "/usr/bin/uv run --a ./uv run --a uv ", "uvx --a /opt/uvx "} {
 		chains = append(chains, strings.Repeat(unit, 30))
 	}
 	for _, chain := range chains {

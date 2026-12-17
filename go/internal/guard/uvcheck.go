@@ -1,6 +1,9 @@
 package guard
 
-import "strings"
+import (
+	"maps"
+	"strings"
+)
 
 // uvValued is worker-guard.py:UV_VALUED: uv options that take a value.
 var uvValued = set("--with", "--with-requirements", "-p", "--python", "--project", "--directory", "--env-file",
@@ -56,12 +59,14 @@ func uvSkipOpts(words []string, i int) (next int, unsure, dash bool) {
 		if !strings.HasPrefix(x, "-") {
 			break
 		}
+		if x == "-" { // the program comes on stdin: the options end here
+			return i + 1, false, true
+		}
 		if in(uvValued, x) {
 			i, unsure = i+2, false
 			continue
 		}
-		dash = dash || x == "-"
-		unsure = x != "-" && !uvNoValue(x)
+		unsure = !uvNoValue(x)
 		i++
 	}
 	return i, unsure, dash
@@ -100,50 +105,96 @@ func shellInline(rest []string, attached bool) (code string, ok bool) {
 	return rest[i], true
 }
 
-// fishInline returns the code fish runs from its arguments: the value of -c, -C, --command and --init-command, given
-// attached (--command=x) or as the next word, and the word after the options for a short cluster holding c or C.
-func fishInline(rest []string) []string {
-	var codes []string
+// fishValued are the fish options whose value is a word of its own; -c and -C are read by fishInline itself.
+var fishValued = set("-d", "--debug", "-o", "--debug-output", "-f", "--features", "--profile", "--profile-startup")
+
+// fishInline returns the code fish runs from its arguments: the init commands (-C, --init-command) and the main
+// command (-c, --command), each given attached (--command=x, -cx) or as the next word. main is false when fish reads
+// its program from a file or stdin.
+func fishInline(rest []string) (init []string, cmd string, main bool) {
 	for i := 0; i < len(rest); i++ {
 		x := rest[i]
 		if x == "--" || x == "" || x[0] != '-' {
 			break
 		}
+		val := func(attached string) string {
+			if attached != "" {
+				return attached
+			}
+			if i+1 < len(rest) {
+				i++
+				return rest[i]
+			}
+			return ""
+		}
 		if strings.HasPrefix(x, "--") {
-			for _, o := range []string{"--command", "--init-command"} {
-				if x == o && i+1 < len(rest) {
-					codes = append(codes, rest[i+1])
-				} else if strings.HasPrefix(x, o+"=") {
-					codes = append(codes, x[len(o)+1:])
+			name, v, eq := strings.Cut(x, "=")
+			switch {
+			case name == "--command":
+				if !eq {
+					v = val("")
 				}
+				cmd, main = v, true
+			case name == "--init-command":
+				if !eq {
+					v = val("")
+				}
+				init = append(init, v)
+			case in(fishValued, name) && !eq:
+				i++
 			}
 			continue
 		}
-		if strings.ContainsAny(x, "cC") && i+1 < len(rest) {
-			codes = append(codes, rest[i+1])
+		if in(fishValued, x) {
+			i++
+			continue
+		}
+	cluster:
+		for j := 1; j < len(x); j++ { // a short cluster: the first c, C, d, o or f takes the rest or the next word
+			switch x[j] {
+			case 'c':
+				cmd, main = val(x[j+1:]), true
+			case 'C':
+				init = append(init, val(x[j+1:]))
+			case 'd', 'o', 'f':
+				if j == len(x)-1 {
+					i++
+				}
+			default:
+				continue
+			}
+			break cluster
 		}
 	}
-	return codes
+	return init, cmd, main
 }
 
-// uvShellInline checks the inline code of a nested shell in both readings of its option clusters (and, for fish, its
-// own inline options), and reports whether there was any. A cd in that code does not move the caller, as for a shell
-// in cmd.
+// uvShellInline checks the inline code of a nested shell in both readings of its option clusters (for fish: its init
+// and main commands, in one shared state), and reports whether the main program was among it. Variables and a cd in
+// that code do not reach the caller, as for a shell in cmd.
 func (a *Analyzer) uvShellInline(rest []string, fish bool, depth int) (bool, error) {
-	gcwd, gdyn, ccwd, known, unres := a.gcwd, a.gdyn, a.ccwd, a.ccwdKnown, a.cwdUnres
 	var codes []string
-	for _, attached := range []bool{false, true} {
-		if code, ok := shellInline(rest, attached); ok {
-			codes = append(codes, code)
+	found := false
+	if fish {
+		init, cmd, main := fishInline(rest)
+		if main {
+			init = append(init, cmd)
+		}
+		if len(init) > 0 {
+			codes = append(codes, strings.Join(init, "\n"))
+		}
+		found = main
+	} else {
+		for _, attached := range []bool{false, true} {
+			if code, ok := shellInline(rest, attached); ok {
+				codes, found = append(codes, code), true
+			}
 		}
 	}
-	if fish {
-		codes = append(codes, fishInline(rest)...)
-	}
-	found := len(codes) > 0
 	for _, code := range codes {
+		gcwd, gdyn, ccwd, known, unres, vars := a.gcwd, a.gdyn, a.ccwd, a.ccwdKnown, a.cwdUnres, maps.Clone(a.vars)
 		err := a.script(code, depth)
-		a.gcwd, a.gdyn, a.ccwd, a.ccwdKnown, a.cwdUnres = gcwd, gdyn, ccwd, known, unres
+		a.gcwd, a.gdyn, a.ccwd, a.ccwdKnown, a.cwdUnres, a.vars = gcwd, gdyn, ccwd, known, unres, vars
 		if err != nil {
 			return true, err
 		}
@@ -193,9 +244,11 @@ func (a *Analyzer) uvCheck(name string, rest []string, depth int, piped, inLoose
 			return err
 		}
 	}
-	nested := map[int]bool{}                                       // the nested uv calls already checked, by the length of what they run
-	if i < len(words) && (words[i] == "uv" || words[i] == "uvx") { // checked by the last call below
-		nested[len(uvInner(words[i], words[i+1:]))] = true
+	nested := map[int]bool{} // the nested uv calls already checked, by the length of what they run
+	if b := ""; i < len(words) {
+		if b = pyBasename(words[i]); b == "uv" || b == "uvx" { // checked by the last call below
+			nested[len(uvInner(b, words[i+1:]))] = true
+		}
 	}
 	for k := i; k < len(words); k++ { // git / inline code: later words only, so values of known options are never scanned
 		cand := words[k:]
@@ -214,9 +267,14 @@ func (a *Analyzer) uvCheck(name string, rest []string, depth int, piped, inLoose
 			}
 		}
 		again := false
-		if starts[k] && (cand[0] == "uv" || cand[0] == "uvx") {
+		if starts[k] && (base == "uv" || base == "uvx") {
 			n := len(uvInner(base, cand[1:]))
 			again, nested[n] = nested[n], true
+		}
+		if again && strings.Contains(cand[0], "/") { // a repeated chain is not walked again, but the file is still read
+			if err := a.execPath(cand[0], depth+1); err != nil {
+				return err
+			}
 		}
 		if !inline && !again && starts[k] && (in(Shells, base) || in(Wrappers, base) || base == "uv" || base == "uvx" ||
 			strings.Contains(cand[0], "/")) {
