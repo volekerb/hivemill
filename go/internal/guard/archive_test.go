@@ -172,7 +172,10 @@ func TestArchiveLauncherAndSiblingTools(t *testing.T) {
 		"gcc-ar x --output="+git+" a.a", "llvm-ar x --output="+git+" a.a", "gcc-ar x a.a",
 		"python3 -m cProfile -m zipfile -e a.zip "+git, "python3 -m pdb -m tarfile -e a.tar "+git,
 		"python3 -m profile -o p.out -m zipfile -e a.zip "+git, "python3 -m trace -c --module zipfile -e a.zip "+git,
-		"python3 -m runpy cProfile -m zipfile -e a.zip "+git)
+		"python3 -m runpy cProfile -m zipfile -e a.zip "+git, "python3 -m cProfile -ms time zipfile -e a.zip "+git,
+		"python3 -m pdb -mzipfile -e a.zip "+git, "python3 -m trace -c --mod zipfile -e a.zip "+git,
+		"python3 -m trace -c --module=tarfile -e a.tar "+git, "python3 -m profiling.tracing -m zipfile -e a.zip "+git,
+		"python3 -m profiling.sampling run -m tarfile -e a.tar "+git)
 	a.expect(t, noPushRolesList, a.repo, 2, "llvm-ar x a.a", "llvm-ar -X 32 x a.a", "llvm-ar --format gnu x a.a",
 		"llvm-ar --rsp-quoting posix x a.a", "gcc-ar v -x a.a", "ar v -x a.a", "x86_64-linux-gnu-ar x a.a",
 		"x86_64-linux-gnu-gcc-ar-12 x a.a", "aarch64-linux-gnu-ar x a.a")
@@ -180,7 +183,7 @@ func TestArchiveLauncherAndSiblingTools(t *testing.T) {
 		"python3 -m runpy json.tool", "python3 -m runpy zipfile -l a.zip", "python3 -m runpy zipfile -e a.zip "+o,
 		"python3 -m runpy tarfile -e a.tar "+o, "gcc-ar t a.a", "llvm-ar t a.a", "gcc-ar x --output="+o+" a.a",
 		"llvm-ar x --output="+o+" a.a", "gcc-ar rcs lib.a x.o", "python3 -m cProfile -m zipfile -l a.zip",
-		"python3 -m cProfile -m zipfile -e a.zip "+o, "python3 -m cProfile x.py", "llvm-ar --format gnu rcs lib.a x.o",
+		"python3 -m cProfile -m zipfile -e a.zip "+o, "python3 -m cProfile x.py", "python3 -m cProfile -ms time x.py", "python3 -m trace -c --mod json.tool", "llvm-ar --format gnu rcs lib.a x.o",
 		"x86_64-linux-gnu-ar t a.a")
 	a.expect(t, noPushRolesList, o, 0, "llvm-ar x a.a")
 }

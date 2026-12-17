@@ -103,7 +103,12 @@ func isArName(s string) bool {
 
 // pyLauncherModules run another module given later on their command line (T-1041): `-m cProfile -m zipfile ...`,
 // `-m pdb -m zipfile ...`, `-m trace --module zipfile ...`. runpy takes the module as its first argument.
-var pyLauncherModules = set("cProfile", "profile", "pdb", "trace")
+var pyLauncherModules = set("cProfile", "profile", "pdb", "trace", "profiling.tracing", "profiling.sampling")
+
+// pyLaunchTarget is a module a launcher may run that the archive rule follows: an archive module or another launcher.
+func pyLaunchTarget(m string) bool {
+	return isArchivePyModule(m) || m == "runpy" || in(pyLauncherModules, m)
+}
 
 // isPythonName is re.match(r"^python[\d.]*$", s).
 func isPythonName(s string) bool {
@@ -277,13 +282,25 @@ func (a *Analyzer) archiveExtract(name string, rest []string) (bool, error) {
 				k++
 				continue
 			case in(pyLauncherModules, mod):
+				// after a module flag (-m, a short cluster holding m such as -ms or -mzipfile, or any prefix of --module down
+				// to --mo, as getopt, optparse and argparse accept), the first archive or launcher module is the one run
 				flagged := false
 				for j := k; j < len(args); j++ {
-					if flagged && (isArchivePyModule(args[j]) || args[j] == "runpy" || in(pyLauncherModules, args[j])) {
-						mod, k = args[j], j+1
+					x := args[j]
+					if flagged && pyLaunchTarget(x) {
+						mod, k = x, j+1
 						continue launcher
 					}
-					flagged = flagged || args[j] == "-m" || args[j] == "--module"
+					attached := ""
+					if base, val, _ := strings.Cut(x, "="); strings.HasPrefix(base, "--mo") && strings.HasPrefix("--module", base) {
+						flagged, attached = true, val
+					} else if i := strings.IndexByte(x, 'm'); i > 0 && strings.HasPrefix(x, "-") && !strings.HasPrefix(x, "--") {
+						flagged, attached = true, x[i+1:]
+					}
+					if pyLaunchTarget(attached) {
+						mod, k = attached, j+1
+						continue launcher
+					}
 				}
 			}
 			break
