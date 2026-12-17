@@ -70,3 +70,26 @@ func TestJudgeHoldKeepsFullReasons(t *testing.T) {
 		t.Fatalf("the approval does not match the hold: %s %q", got.State, got.MergeHold)
 	}
 }
+
+// Reasons count only for the hold text they wrote: a run held on another judge HOLD, or on another kind of hold, shows none.
+func TestJudgeHoldReasonsMatchTheHold(t *testing.T) {
+	t.Parallel()
+	r2 := []string{"round two reason"}
+	run := &Run{MergeHold: "judge HOLD: round one reason", HoldReasons: r2,
+		Verdicts: []Verdict{{Verdict: VerdictHold, Reasons: []string{"round one reason"}}, {Verdict: VerdictHold, Reasons: r2}}}
+	if got := JudgeHoldReasons(run); len(got) != 1 || got[0] != "round one reason" {
+		t.Fatalf("reasons of another hold: %q", got)
+	}
+	run.MergeHold += "; held again: question #3 no longer approves the hold"
+	if got := JudgeHoldReasons(run); len(got) != 1 || got[0] != "round one reason" {
+		t.Fatalf("an overrule note hides the reasons: %q", got)
+	}
+	run.Verdicts = nil
+	if got := JudgeHoldReasons(run); got != nil {
+		t.Fatalf("reasons of another hold: %q", got)
+	}
+	run.MergeHold, run.HoldReasons = "T3 hard limits: guard path", []string{"T3 hard limits: guard path"}
+	if got := JudgeHoldReasons(run); got != nil {
+		t.Fatalf("reasons on a T3 hold: %q", got)
+	}
+}

@@ -945,18 +945,27 @@ func cutNamingStatus(task, s string, n int) string {
 	return truncate(s, n) + " ... (full reasons: " + holdStatusCmd(task) + ")"
 }
 
+// judgeHoldText is the hold text judged writes for a judge HOLD with these reasons.
+func judgeHoldText(reasons []string) string {
+	return "judge HOLD: " + truncate(strings.Join(reasons, "; "), 500)
+}
+
 // JudgeHoldReasons returns every reason of the judge HOLD the run is held on, whole: the ones saved with the hold, or
-// for a run held before they were saved, the reasons of its last verdict when that was a HOLD. Nil when the run is not
-// held on a judge HOLD or no reasons were kept.
+// for a run held before they were saved, the reasons of its newest HOLD verdict. Only reasons that wrote the run's
+// current hold text count (an overrule note after it aside): a hold of another round or kind shows none. Nil when the
+// run is not held on such a judge HOLD or no reasons were kept.
 func JudgeHoldReasons(run *Run) []string {
-	if !strings.HasPrefix(run.MergeHold, "judge HOLD") {
+	hold := baseHold(run.MergeHold)
+	if !strings.HasPrefix(hold, "judge HOLD: ") {
 		return nil
 	}
-	if len(run.HoldReasons) > 0 {
+	if len(run.HoldReasons) > 0 && judgeHoldText(run.HoldReasons) == hold {
 		return run.HoldReasons
 	}
-	if n := len(run.Verdicts); n > 0 && run.Verdicts[n-1].Verdict == VerdictHold {
-		return run.Verdicts[n-1].Reasons
+	for i := len(run.Verdicts) - 1; i >= 0; i-- {
+		if v := run.Verdicts[i]; v.Verdict == VerdictHold && len(v.Reasons) > 0 && judgeHoldText(v.Reasons) == hold {
+			return v.Reasons
+		}
 	}
 	return nil
 }
@@ -965,7 +974,7 @@ func JudgeHoldReasons(run *Run) []string {
 func holdCut(run *Run, hold string) bool {
 	const p = "judge HOLD: "
 	reasons := JudgeHoldReasons(run)
-	return strings.HasPrefix(hold, p) && len(reasons) > 0 && hold != p+strings.Join(reasons, "; ")
+	return strings.HasPrefix(hold, p) && len(reasons) > 0 && baseHold(hold) != p+strings.Join(reasons, "; ")
 }
 
 // Pass reads every open PR with one query (prpoll.go), advances every active run once, checks for a revert, then starts
@@ -1394,7 +1403,7 @@ func (r *Runner) judged(run *Run) {
 		// the hold keeps its short text (MergeHold is compared by approvals and the repeat-question check); the
 		// reasons are kept whole beside it for run status
 		run.HoldReasons = slices.Clone(v.Reasons)
-		r.hold(run, "judge HOLD: "+truncate(strings.Join(v.Reasons, "; "), 500))
+		r.hold(run, judgeHoldText(v.Reasons))
 		r.afterApproval(run, run.Head, ha, run.MergeHold, true, false)
 		return
 	}
