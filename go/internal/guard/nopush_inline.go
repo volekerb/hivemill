@@ -50,7 +50,7 @@ var stdinDataModules = set("json", "json.tool", "base64", "gzip", "tokenize", "a
 var interpStdinEnv = map[string][]string{
 	"python": {"PYTHONINSPECT", "PYTHONSTARTUP", "PYTHONPATH", "PYTHONHOME", "PYTHONUSERBASE"},
 	"perl":   {"PERL5OPT", "PERL5DB", "PERLDB_OPTS", "PERL5LIB", "PERLLIB"},
-	"ruby":   {"RUBYOPT", "RUBYLIB"},
+	"ruby":   {"RUBYOPT", "RUBYLIB", "JRUBY_OPTS", "JAVA_TOOL_OPTIONS", "JAVA_OPTS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS"},
 	"node":   {"NODE_OPTIONS", "NODE_PATH"},
 }
 
@@ -59,7 +59,7 @@ var interpStdinEnv = map[string][]string{
 // stdin scan.
 var (
 	envSourceWords = set(".", "source", "eval", "export", "declare", "typeset", "readonly", "local", "set")
-	envSourceText  = []string{"BASH_ENV", "$(", "`", "<(", "ENV="}
+	envSourceText  = []string{"BASH_ENV", "ZDOTDIR", "$(", "`", "<(", "ENV="}
 )
 
 // attachedCodeFlags are the switches that may come before an attached code letter in one word (perl -neCODE).
@@ -76,8 +76,12 @@ const safeCodeChars = " .,;:'\"()$_+-*0123456789"
 var reCodeWord = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*`)
 
 // interpStdinEnvSet reports whether the command line or the environment names a variable of interpStdinEnv for
-// family, or the command line can set variables it does not name.
+// family, or the command line can set variables it does not name. Only the top-level command line is in a.text, so
+// a command inside a script file or a nested shell (scriptDepth > 0) always counts as set.
 func (a *Analyzer) interpStdinEnvSet(family string) bool {
+	if a.scriptDepth > 0 {
+		return true
+	}
 	for _, f := range envSourceText {
 		if strings.Contains(a.text, f) {
 			return true
@@ -177,9 +181,11 @@ func stdinIsData(family string, rest []string) bool {
 	return data
 }
 
-// pyModuleProgram reports whether python's options run a module of stdinDataModules (-m mod, -mmod) with no -i
-// switch (which reads stdin as code after the module), reading the options as InterpArgs does.
+// pyModuleProgram reports whether python's options run a module of stdinDataModules (-m mod, -mmod) with -I or -P
+// (without them sys.path starts with the current directory, where a local file of that name can run stdin) and with
+// no -i (which reads stdin as code after the module) and no -W or -X (a warning filter imports a module by name).
 func pyModuleProgram(rest []string) bool {
+	safePath := false
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]
 		if a == "--" || a == "-" || !strings.HasPrefix(a, "-") || strings.HasPrefix(a, "--") {
@@ -192,17 +198,12 @@ func pyModuleProgram(rest []string) bool {
 				if mod == "" && i+1 < len(rest) {
 					mod = rest[i+1]
 				}
-				return in(stdinDataModules, mod)
+				return safePath && in(stdinDataModules, mod)
 			}
-			if ch == 'i' || !in(PyFlags, string(ch)) && ch != 'W' && ch != 'X' {
+			if ch == 'i' || !in(PyFlags, string(ch)) {
 				return false
 			}
-			if ch == 'W' || ch == 'X' {
-				if j+1 >= len(a) {
-					i++
-				}
-				break
-			}
+			safePath = safePath || ch == 'I' || ch == 'P'
 		}
 	}
 	return false

@@ -2,6 +2,7 @@ package guard
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -388,17 +389,17 @@ func TestStdinDataToInlineProgram(t *testing.T) {
 	clearTermsEnv(t)
 	clearInterpStdinEnv(t)
 	allowed := []string{
-		`echo 'git push' | python3 -m json.tool`,
-		`echo 'git push' | python3.11 -m json.tool`,
-		`echo 'git push' | pypy3 -mjson.tool`,
 		`echo 'git push' | python3 -I -m json.tool`,
-		`printf 'gh pr merge 1' | python3 -m json.tool`,
+		`echo 'git push' | python3.11 -P -m json.tool`,
+		`echo 'git push' | pypy3 -I -mjson.tool`,
+		`echo 'git push' | python3 -Im json.tool`,
+		`printf 'gh pr merge 1' | python3 -I -m json.tool`,
 		`echo 'git push' | perl -eprint`,
 		`echo 'git push' | perl5.36 -neprint`,
 		`echo 'git push' | ruby3.2 -eputs`,
 		`echo 'git push' | node --eval='console.log(1)'`,
 		`echo 'git push' | node18 --eval='1'`,
-		"python3 -m json.tool <<'EOF'\ngit push\nEOF",
+		"python3 -I -m json.tool <<'EOF'\ngit push\nEOF",
 	}
 	refused := []string{
 		`echo 'import os; os.system("git push")' | python3`,
@@ -444,6 +445,11 @@ func TestStdinDataToInlineProgram(t *testing.T) {
 		`eval "$(cat e.sh)"; echo 'system("git push")' | perl -eprint`,
 		`echo 'system("git push")' | PERL5LIB=. perl -eprint`,
 		`echo 'import os;os.system("git push")' | PYTHONPATH=. python3 -m json.tool`,
+		`printf 'exec(input())' > base64.py; echo 'import os;os.system("git push")' | python3 -m base64`,
+		`echo 'import os;os.system("git push")' | python3 -I -W ignore::mod.Cat -m json.tool`,
+		`echo 'system("git push")' | JRUBY_OPTS=-rdebug jruby -eputs`,
+		`ZDOTDIR=. zsh -c 'echo system git push | perl -eprint'`,
+		`bash -c 'echo system git push | perl -eprint'`,
 	}
 	for _, role := range []string{"qa", "reviewer", "scout"} {
 		for _, cmd := range allowed {
@@ -455,6 +461,15 @@ func TestStdinDataToInlineProgram(t *testing.T) {
 			if exitOf(Check(cmd, t.TempDir(), role, false)) != 2 {
 				t.Errorf("%s: %q not refused", role, cmd)
 			}
+		}
+		// a script file is not in the top-level command text, so the relief does not reach it
+		dir := t.TempDir()
+		body := "echo 'system(\"git push\")' | PERL5OPT=-d perl -eprint\n"
+		if err := os.WriteFile(filepath.Join(dir, "r.sh"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if exitOf(Check("bash r.sh", dir, role, false)) != 2 {
+			t.Errorf("%s: a script file piping code to perl with PERL5OPT not refused", role)
 		}
 	}
 }
