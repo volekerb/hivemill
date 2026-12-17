@@ -564,6 +564,9 @@ func runStatus(r *hm.Runner, id string, stdout, stderr io.Writer) int {
 	}
 	if run.MergeHold != "" && (run.State == hm.Gated || run.State == hm.Merging || run.State == hm.Held) {
 		fmt.Fprintf(stdout, "hold: %s\n", oneLine(run.MergeHold, 600))
+		for i, why := range hm.JudgeHoldReasons(run) { // whole, one per line: the hold line above may be cut
+			fmt.Fprintf(stdout, "  reason %d: %s\n", i+1, oneLine(why, len(why)+1))
+		}
 	}
 	printFail(stdout, run)
 	printReservation(stdout, r, run.Task)

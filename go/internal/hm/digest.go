@@ -143,7 +143,7 @@ func (r *Runner) BuildDigest(day time.Time) (*Digest, error) {
 	for i := range runs {
 		x := &runs[i]
 		if heldForOwner(x) && !x.Eval {
-			d.Held = append(d.Held, DigestRun{Task: x.Task, Why: truncate(or(x.MergeHold, x.FailReason), 200), Since: x.Ended})
+			d.Held = append(d.Held, DigestRun{Task: x.Task, Why: digestWhy(x), Since: x.Ended})
 		}
 		if Active(x.State) {
 			running[x.Goal]++
@@ -296,4 +296,13 @@ func (r *Runner) SendDigest(d *Digest, now time.Time) (string, error) {
 	}
 	_ = r.Log.Emit("digest.sent", nil, Event{Data: map[string]any{"date": d.Date, "path": p}})
 	return p, nil
+}
+
+// digestWhy is the held run's reason, short; a cut judge HOLD names the command that prints its reasons whole.
+func digestWhy(x *Run) string {
+	why := or(x.MergeHold, x.FailReason)
+	if x.MergeHold != "" && (len(why) > 200 || holdCut(x, why)) && JudgeHoldReasons(x) != nil {
+		return truncate(why, 200) + " ... (full reasons: " + holdStatusCmd(x.Task) + ")"
+	}
+	return truncate(why, 200)
 }

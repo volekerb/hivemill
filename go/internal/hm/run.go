@@ -934,6 +934,40 @@ func truncate(s string, n int) string {
 	return s
 }
 
+// holdStatusCmd is the command that prints a held run's judge reasons whole (hivemill run status).
+func holdStatusCmd(task string) string { return "hivemill run status " + task }
+
+// cutNamingStatus is truncate that, when it cuts, names the command that prints the whole text.
+func cutNamingStatus(task, s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return truncate(s, n) + " ... (full reasons: " + holdStatusCmd(task) + ")"
+}
+
+// JudgeHoldReasons returns every reason of the judge HOLD the run is held on, whole: the ones saved with the hold, or
+// for a run held before they were saved, the reasons of its last verdict when that was a HOLD. Nil when the run is not
+// held on a judge HOLD or no reasons were kept.
+func JudgeHoldReasons(run *Run) []string {
+	if !strings.HasPrefix(run.MergeHold, "judge HOLD") {
+		return nil
+	}
+	if len(run.HoldReasons) > 0 {
+		return run.HoldReasons
+	}
+	if n := len(run.Verdicts); n > 0 && run.Verdicts[n-1].Verdict == VerdictHold {
+		return run.Verdicts[n-1].Reasons
+	}
+	return nil
+}
+
+// holdCut reports whether hold, a judge HOLD text, shows less than the run's judge reasons.
+func holdCut(run *Run, hold string) bool {
+	const p = "judge HOLD: "
+	reasons := JudgeHoldReasons(run)
+	return strings.HasPrefix(hold, p) && len(reasons) > 0 && hold != p+strings.Join(reasons, "; ")
+}
+
 // Pass reads every open PR with one query (prpoll.go), advances every active run once, checks for a revert, then starts
 // ready tasks. A project on the stable channel is not run here: the pass starts the stable binary for it (PassProject).
 func (r *Runner) Pass(startNew bool) error {
@@ -1350,16 +1384,21 @@ func (r *Runner) judged(run *Run) {
 		return
 	}
 	if v.Verdict == VerdictMerge {
+		run.HoldReasons = nil
 		run.State = Merging
 		return
 	}
 	if v.Verdict == VerdictHold {
-		run.History = append(run.History, fmt.Sprintf("round %d: judge HOLD: %s", run.Round, truncate(strings.Join(v.Reasons, "; "), 300)))
+		run.History = append(run.History, fmt.Sprintf("round %d: judge HOLD: %s", run.Round, cutNamingStatus(run.Task, strings.Join(v.Reasons, "; "), 300)))
 		ha := run.HeldApproval
+		// the hold keeps its short text (MergeHold is compared by approvals and the repeat-question check); the
+		// reasons are kept whole beside it for run status
+		run.HoldReasons = slices.Clone(v.Reasons)
 		r.hold(run, "judge HOLD: "+truncate(strings.Join(v.Reasons, "; "), 500))
 		r.afterApproval(run, run.Head, ha, run.MergeHold, true, false)
 		return
 	}
+	run.HoldReasons = nil // no judge HOLD stands any more
 	reasons := strings.Join(v.Reasons, "; ")
 	if v.Invalid && invalidVerdicts(run, v.Head) < 2 {
 		// the judge's output was malformed (a misquoted criterion, no fenced JSON) twice in one session: that says
