@@ -92,4 +92,22 @@ Branches with unmerged commits whose PR is merged or closed but at a different h
 
 ## After
 
-To be filled in after the owner runs `hivemill branches prune --apply`: the remaining origin, local and worktree counts, and the number of branches deleted and refused.
+Prune date: 2026-12-15 (owner approval of question 405, run by the boss). Measured 2026-12-17.
+
+Reported by the boss after the prune (not re-measured): exit 0; deleted 707; refused 0; keep 213; owner 99. These are audit rows, local and remote branches together. GitHub showed 40 branches for this repository right after the prune; before it origin had 748.
+
+Measured now with `hivemill branches audit --project factory` (330 rows) and `git ls-remote --heads origin`:
+
+| Count | Measured |
+| --- | ---: |
+| Origin branches (`git ls-remote --heads origin`) | 60 |
+| Audit rows, remote | 59 |
+| Audit rows, local | 241 |
+| Audit rows, worktree | 30 |
+| Class KEEP | 71 |
+| Class DELETABLE | 160 |
+| Class OWNER | 99 |
+
+Comparison: the reported deleted count, 707, has the same number as the plan's upper bound of 707 branches on origin, with 0 refused. The two are not the same unit: the plan counts origin branches only, while the reported deleted, keep (213) and owner (99) figures are audit rows, local and remote together, so they do not add up to the origin counts (748 before, 40 on GitHub right after the prune) and are not subtracted from them. They are the boss's report and were not re-measured here, so the 748 - 707 = 41 versus 40 difference is not explained by this record. The measured table is a live scan of the whole project (the audit also lists local branches and every worktree, so its 241 local and 30 worktree rows are not comparable with the 1 local branch and 1 worktree of the Before section). Origin grew from 40 right after the prune to 60 now (the audit shows 59 remote rows, one fewer than `git ls-remote`, cause not checked), so branches were created since the prune and today's KEEP and DELETABLE rows (71 and 160, mostly old local branches) are not the state at the prune. The `## Before` and `## Plan` sections and the method note above describe the pre-prune plan; the After section is the only part that uses the audit.
+
+Branches with unique commits and no PR stay (class OWNER). The owner approved only the finished ones, those whose PR was merged or closed at that head or that have no unique commits, so the owner list above was not pruned.
