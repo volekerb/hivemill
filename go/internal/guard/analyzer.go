@@ -550,7 +550,7 @@ func (a *Analyzer) script(text string, depth int) error {
 		return blockf("too much nested group stdin to scan; split the command")
 	}
 	for _, sub := range subs { // T-2540: a quoted substitution reads the stdin of the groups around its command
-		sin, err := subStdin(sub, cmds, groups, union, inh)
+		sin, err := subStdin(text, sub, cmds, groups, union, inh)
 		if err != nil {
 			return err
 		}

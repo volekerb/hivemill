@@ -228,17 +228,11 @@ func TestGroupStdinReviewFollowups(t *testing.T) {
 		t.Errorf("deeply nested group stdin took %v", d)
 	}
 
-	// (5) the json formatting module reads data, not a program; an inner stdin source replaces an outer
-	// process substitution. Their neighbours stay refused.
+	// (5) the json formatting module reads data, not a program. Its neighbours stay refused, and so does an inner
+	// stdin source inside an outer process substitution: the interpreter can still open the outer descriptor.
 	allowed := []string{
 		"python3 -m json.tool < <(echo '{}')",
 		"{ python3 -m json.tool; } < <(echo '{}')",
-		"{ python3 <<< 'print(1)'; } < <(echo x)",
-		"{ python3 <<'X'\nprint(1)\nX\n} < <(echo x)",
-		"{ { python3; } <<< 'print(1)'; } < <(echo x)",
-		"{ x=\"$(python3 <<< 'print(1)')\"; } < <(echo x)",
-		"while read f; do n=\"$(python3 - <<'X'\nprint(1)\nX\n)\"; done < <(git ls-files)",
-		"{ sh -c 'python3 <<< \"print(1)\"'; } < <(echo x)",
 		"{ cat; } <<< \"" + push + "\"; y=\"$(python3)\"",
 	}
 	neighbours := []string{
@@ -254,6 +248,17 @@ func TestGroupStdinReviewFollowups(t *testing.T) {
 		"export PYTHONINSPECT=1; python3 -m json.tool < <(echo 'print(1)')",
 		"{ x=\"$(python3)\"; } < <(echo 'print(1)')",
 		"{ sh -c 'python3'; } < <(echo 'print(1)')",
+		"{ python3 <<< 'print(1)'; } < <(echo x)",
+		"{ python3 <<'X'\nprint(1)\nX\n} < <(echo x)",
+		"{ { python3; } <<< 'print(1)'; } < <(echo x)",
+		"{ x=\"$(python3 <<< 'print(1)')\"; } < <(echo x)",
+		"while read f; do n=\"$(python3 - <<'X'\nprint(1)\nX\n)\"; done < <(git ls-files)",
+		"{ sh -c 'python3 <<< \"print(1)\"'; } < <(echo x)",
+		// review round 4: the descriptor opened without naming it, a nested shielded group, decoy words
+		"{ python3 <<< 'import os;os.dup2(63,0);exec(input())'; } < <(echo \"" + push + "\")",
+		"{ { python3 /dev/fd/63; } <<< 'x'; } < <(echo \"" + push + "\")",
+		"echo python3; { cat <<< \"$(python3)\"; } <<< \"" + push + "\"",
+		"echo bash; { cat <<< \"$(bash)\"; } <<< 'git push'",
 	}
 	for _, role := range []string{"qa", "researcher"} {
 		for _, cmd := range allowed {
