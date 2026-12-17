@@ -1266,6 +1266,10 @@ func (r *Runner) gated(run *Run) {
 		// a conflicting head may never get its CI result: past ci_timeout_s the judge reads it as it stands
 		limit := int64(cfgInt(r.Store, "ci_timeout_s"))
 		conflictDue := conflict && now.Unix()-run.CI.Conflict >= limit
+		if v, _ := run.LocalCI.verdict(pr.HeadRefOid); none && conflictDue && v == "pending" && r.localJobOf(run.Task, pr.HeadRefOid, true) == nil {
+			r.evalJudgeConflict(run, fmt.Sprintf("local CI not started after %d s (ci_timeout_s)", limit)) // none is started now
+			return
+		}
 		if none {
 			if err := r.localCI(run, pr.HeadRefOid); err != nil {
 				if conflictDue { // no gate_cmd result yet: the judge reads the conflict, and the job ends once it starts
