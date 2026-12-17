@@ -121,7 +121,8 @@ func tmpOwner(s TmpSession, used []string) string {
 func (r *Runner) reportTmpSessions(ctx context.Context, rep *CleanReport) {
 	var used []string
 	if paths, why := r.inUse(); why == "" {
-		used = append(paths, processEnvPaths()...)
+		env, _ := r.processEnvPaths()
+		used = append(paths, env...)
 	}
 	for _, root := range r.tmpRoots() {
 		dir := tmpSessionsDir(root)
@@ -160,12 +161,6 @@ func (r *Runner) cleanTmpSizeTrim(ctx context.Context, spec MachineSpec, rep *Cl
 	if spec.DiskTrimPct <= 0 {
 		return
 	}
-	// the environments of the running sessions are read from /proc: without it (macOS) a live session's scratchpad is
-	// known only by its cwd and open files, so the recent window is the pressure idle age instead of 30 minutes
-	recent := tmpSizeRecent
-	if _, err := os.Stat("/proc/self/environ"); err != nil {
-		recent = tmpPressIdle
-	}
 	for _, root := range r.tmpRoots() {
 		total, free, err := r.diskUse(root)
 		if err != nil || total == 0 || usedPct(total, free) < spec.DiskTrimPct {
@@ -181,7 +176,12 @@ func (r *Runner) cleanTmpSizeTrim(ctx context.Context, spec MachineSpec, rep *Cl
 			rep.Kept = append(rep.Kept, CleanItem{Kind: cleanTmp, Path: dir, Reason: "disk over disk_trim_pct, size trim skipped: " + why})
 			continue
 		}
-		paths = append(paths, processEnvPaths()...)
+		env, why := r.processEnvPaths()
+		if why != "" {
+			rep.Kept = append(rep.Kept, CleanItem{Kind: cleanTmp, Path: dir, Reason: "disk over disk_trim_pct, size trim skipped: " + why})
+			continue
+		}
+		paths = append(paths, env...)
 		listed := map[string]bool{}
 		for _, x := range rep.Removed {
 			listed[x.Path] = true
@@ -200,8 +200,8 @@ func (r *Runner) cleanTmpSizeTrim(ctx context.Context, spec MachineSpec, rep *Cl
 				continue
 			}
 			// holds a repo, was written lately, or cannot be read
-			if info, err := os.Lstat(c.path); err != nil || !info.IsDir() || tmpTreeProtected(ctx, c.path, now.Add(-recent)) ||
-				now.Sub(c.size.Newest) < recent {
+			if info, err := os.Lstat(c.path); err != nil || !info.IsDir() || tmpTreeProtected(ctx, c.path, now.Add(-tmpSizeRecent)) ||
+				now.Sub(c.size.Newest) < tmpSizeRecent {
 				rep.Kept = append(rep.Kept, CleanItem{Kind: cleanTmp, Path: c.path, Reason: "disk over disk_trim_pct: holds a git repo, was written lately or cannot be read"})
 				continue
 			}
