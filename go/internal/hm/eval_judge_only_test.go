@@ -103,8 +103,10 @@ func TestEvalJudgeOnlyRedCI(t *testing.T) {
 func TestEvalJudgeOnlyConflict(t *testing.T) {
 	f := newJudgeOnlyFake(t, "pr", true)
 	f.mergeable = "CONFLICTING"
+	f.checks = `[{"__typename":"CheckRun","name":"unit","status":"COMPLETED","conclusion":"FAILURE"}]`
 	f.r.gated(f.run)
 	f.judged(t, "CONFLICTING with main")
+	f.judged(t, "CI: red, failed checks: unit")
 	if len(f.run.History) == 0 || !strings.Contains(f.run.History[len(f.run.History)-1], "conflicts with main") {
 		t.Errorf("history %q", f.run.History)
 	}
@@ -114,6 +116,13 @@ func TestEvalJudgeOnlyConflict(t *testing.T) {
 	g.r.gated(g.run)
 	if g.run.State != Working || len(g.run.Judges) != 0 || len(g.sent) != 1 {
 		t.Fatalf("full eval: state %s, judges %v, prompts %q", g.run.State, g.run.Judges, g.sent)
+	}
+	// a head pushed after the eval gate is never judged
+	h := newJudgeOnlyFake(t, "none", true)
+	h.mergeable, h.prHead = "CONFLICTING", headC
+	h.r.gated(h.run)
+	if len(h.run.Judges) != 0 || len(h.sent) != 0 || !strings.Contains(h.run.FailReason, "head moved") {
+		t.Fatalf("moved head: state %s (%s), judges %v, prompts %q", h.run.State, h.run.FailReason, h.run.Judges, h.sent)
 	}
 }
 

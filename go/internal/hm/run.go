@@ -1221,9 +1221,12 @@ func (r *Runner) gated(run *Run) {
 		run.Head = pr.HeadRefOid
 		r.holdGateTimeout(run)
 	case pr.Mergeable == "CONFLICTING" && judgeOnly(run): // no session to resolve it: the judge reads the conflict
+		if r.evalHeadMoved(run, pr.HeadRefOid) {
+			return
+		}
 		run.Head = pr.HeadRefOid
 		r.ciPolled(run, now)
-		r.evalJudgeConflict(run)
+		r.evalJudgeConflict(run, r.conflictCI(run, pr.HeadRefOid, pr.Checks))
 	case pr.Mergeable == "CONFLICTING":
 		run.History = append(run.History, fmt.Sprintf("round %d: the PR conflicts with %s", run.Round, run.Base))
 		r.resume(run, fmt.Sprintf("Your PR conflicts with %s. Run `git fetch origin && git merge origin/%s`, resolve, re-run the "+
@@ -1283,7 +1286,9 @@ func (r *Runner) gated(run *Run) {
 				return
 			}
 			if judgeOnly(run) { // no session to send back: the judge reads the red CI
-				r.evalJudgeRedCI(run, none, failed, rows)
+				if !r.evalHeadMoved(run, pr.HeadRefOid) {
+					r.evalJudgeRedCI(run, none, failed, rows)
+				}
 				return
 			}
 			if run.Machine != "" && machineDown(r.Tools, run.Machine) {

@@ -200,30 +200,67 @@ func (r *Runner) evalJudgeRedCI(run *Run, none bool, failed []string, rows []map
 		}
 	}
 	list := or(strings.Join(names, ", "), "no failed job named")
-	run.CIRounds++
-	_ = r.Log.Emit("ci.red", run, Event{Data: map[string]any{"failed": names, "ci_round": run.CIRounds, "eval": EvalJudgeOnly}})
-	run.History = append(run.History, fmt.Sprintf("round %d: CI red (%s)", run.Round, list))
+	note := fmt.Sprintf("RED on head %.12s: failed checks: %s", run.Head, list)
 	if c := run.LocalCI; none && c != nil {
-		run.CINote = fmt.Sprintf("RED: no PR checks (ci_gate none); the project gate_cmd exited %d on head %.12s (%s)", c.RC, c.Head, list)
-	} else {
-		run.CINote = fmt.Sprintf("RED on head %.12s: failed checks: %s", run.Head, list)
+		note = fmt.Sprintf("RED: no PR checks (ci_gate none); the project gate_cmd exited %d on head %.12s (%s)", c.RC, c.Head, list)
+	}
+	if run.CINote != note { // a judge start retried next pass records the red result once
+		run.CIRounds++
+		_ = r.Log.Emit("ci.red", run, Event{Data: map[string]any{"failed": names, "ci_round": run.CIRounds, "eval": EvalJudgeOnly}})
+		run.History = append(run.History, fmt.Sprintf("round %d: CI red (%s)", run.Round, list))
+		run.CINote = note
 	}
 	r.evalJudge(run)
 }
 
-// evalJudgeConflict starts the judge of a judge-only eval run whose PR conflicts with its base, with the conflict in
-// its packet. CI may not have run on a conflicting head, so the packet says so.
-func (r *Runner) evalJudgeConflict(run *Run) {
-	run.History = append(run.History, fmt.Sprintf("round %d: the PR conflicts with %s", run.Round, run.Base))
-	run.CINote = fmt.Sprintf("not read: the PR is CONFLICTING with %s on head %.12s, so it cannot merge as it stands", run.Base, run.Head)
+// evalJudgeConflict starts the judge of a judge-only eval run whose PR conflicts with its base, with the conflict and
+// the CI state of the head (ci, from conflictCI) in its packet.
+func (r *Runner) evalJudgeConflict(run *Run, ci string) {
+	note := fmt.Sprintf("the PR is CONFLICTING with %s on head %.12s, so it cannot merge as it stands; CI: %s", run.Base, run.Head, ci)
+	if run.CINote != note {
+		run.History = append(run.History, fmt.Sprintf("round %d: the PR conflicts with %s", run.Round, run.Base))
+		run.CINote = note
+	}
 	r.evalJudge(run)
 }
 
-// evalJudge starts the judge of a judge-only eval run once CI has finished, green or red.
+// conflictCI says what CI reports on head without starting anything: a conflicting head may never get a CI run.
+func (r *Runner) conflictCI(run *Run, head string, checks []map[string]any) string {
+	none, err := r.ciMode(run.Project)
+	switch {
+	case err != nil:
+		return "not read: " + firstLine(err.Error())
+	case none && (run.LocalCI == nil || run.LocalCI.Head != head):
+		return "not run on this head (ci_gate none)"
+	case none:
+		verdict, failed := run.LocalCI.verdict(head)
+		return strings.TrimSpace(verdict + " (ci_gate none) " + strings.Join(failed, ", "))
+	}
+	verdict, rows := ciRows(checks)
+	if verdict == "red" {
+		names := make([]string, len(rows))
+		for i, c := range rows {
+			names[i] = checkName(c)
+		}
+		return "red, failed checks: " + strings.Join(names, ", ")
+	}
+	return verdict
+}
+
+// evalHeadMoved fails a judge-only eval run whose PR head is not the head its eval gate passed: the gate record and
+// the judge would read different code.
+func (r *Runner) evalHeadMoved(run *Run, head string) bool {
+	if run.LastGate == nil || run.LastGate.Head == "" || run.LastGate.Head == head {
+		return false
+	}
+	r.fail(run, fmt.Sprintf("eval PR head moved after the gate (%.12s, gated %.12s): the judge does not read an ungated head", head, run.LastGate.Head))
+	return true
+}
+
+// evalJudge starts the judge of a judge-only eval run once CI has finished, green or red, through startJudge, so a
+// clone-mode run waits for its machine and retries a failed start like the green path.
 func (r *Runner) evalJudge(run *Run) {
-	if err := r.StartJudge(run); err != nil {
-		r.fail(run, "the judge did not start: "+err.Error())
-	}
+	r.startJudge(run)
 }
 
 // evalFinish ends an eval run after its first verdict (or a failure): sessions closed, costs recorded, one eval.done
