@@ -910,7 +910,9 @@ func holdKind(hold string) string {
 
 // commandHoldPrefix starts the hold of a passing run whose merge command approval a later answer took back
 // (holdOverruled): only the runner writes it, and an approving answer to its question releases the run (approveHeld).
-const commandHoldPrefix = "the merge was approved by command, "
+// It differs from the "the merge was approved by command, " an older build put on every overruled refresh-limit hold,
+// so a hold that build wrote keeps the kind and the rules it had.
+const commandHoldPrefix = "the merge command was taken back, "
 
 // findOverrule looks for an answer that takes back one of the approvals: to another question of the task, answered at
 // the time of the newest approval that renews it or later, by someone who may approve the hold, and not approving it.
@@ -1175,7 +1177,7 @@ func (r *Runner) holdOverruled(run *Run, head string, o *overrule) {
 	case err == nil && v == "pass" && o.approval.kind() == "command": // approveHeld takes a new approval of it
 		hold = commandHoldPrefix + hold
 	case strings.HasPrefix(hold, refreshLimitHold): // checkHeld releases such a hold of an older build by itself
-		hold = "the merge was approved, " + hold
+		hold = "the merge was approved by command, " + hold
 	}
 	if err == nil && v == "pass" && !o.marked && o.approval.kind() == judgeKind {
 		err = r.Store.Verdict(run.Task, run.PRURL, head, "fail", overruledBy+strings.TrimPrefix(o.note(), "; held again: "), "hivemill")

@@ -410,13 +410,16 @@ func (r *Runner) approveByCommand(run *Run, head, verdict, ref, answer, by, via,
 		if err := r.closeAsk(a.ID, true, answer, by, via); err != nil {
 			return err
 		}
+		tierBefore, heldBefore := run.TierApproval, run.HeldApproval
 		r.approveHeld(run, head)
 		if run.State != Held && verdict == "pass" {
-			// the record says who gave the command, as the record of a command without a question does (renews)
-			for _, ha := range []*HeldApproval{run.TierApproval, run.HeldApproval} {
-				if ha != nil && ha.Ask == a.ID {
-					ha.By = by
-				}
+			// the record says who gave the command, as the record of a command without a question does (renews): the
+			// approval this release recorded, whichever approving answer of the ref it took
+			if run.TierApproval != nil && run.TierApproval != tierBefore {
+				run.TierApproval.By = by
+			}
+			if run.HeldApproval != nil && run.HeldApproval != heldBefore {
+				run.HeldApproval.By = by
 			}
 		}
 		if run.State == Held { // an unused approval must not merge on a later pass: retire it and ask again

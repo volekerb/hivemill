@@ -90,7 +90,7 @@ func TestWithdrawnCommandApprovalReleasedByAnswer(t *testing.T) {
 		c.approveAgain(t, "owner")
 	})
 	// a passing run held for another reason, with no merge command before it, still waits for a merge command
-	for _, hold := range []string{"held for another reason: zz", "the merge was approved, " + refreshLimitHold + ": 3"} {
+	for _, hold := range []string{"held for another reason: zz", "the merge was approved by command, " + refreshLimitHold + ": 3"} {
 		t.Run("no command before: "+hold, func(t *testing.T) {
 			t.Parallel()
 			f := newT3(t, t3Clean)
