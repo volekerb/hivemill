@@ -818,19 +818,17 @@ func obsFreshness(ts string, now time.Time) (string, bool) {
 // proofTime fills each machine's gate proofs since from: data.machine of gate.proof_run, "local" being the writer.
 func (o *Obs) proofTime(rows []sourceLine, from time.Time) {
 	runs, secs := map[string]int{}, map[string]float64{}
-	for _, t := range o.Tasks {
-		for _, e := range t.Events {
-			if e.Event != "gate.proof_run" || !evTime(e).After(from) {
-				continue
-			}
-			m, _ := e.Data["machine"].(string)
-			if m == "" || m == localMachine {
-				m = t.Origin // e.Machine is the run's placement, not where the proof ran
-			}
-			s, _ := e.Data["seconds"].(float64)
-			runs[m]++
-			secs[m] += s
+	for _, e := range o.proofs {
+		if !evTime(e).After(from) {
+			continue
 		}
+		m, _ := e.Data["machine"].(string)
+		if m == "" || m == localMachine {
+			m = e.Machine
+		}
+		s, _ := e.Data["seconds"].(float64)
+		runs[m]++
+		secs[m] += s
 	}
 	for i := range rows {
 		rows[i].Proofs, rows[i].ProofMin = runs[rows[i].Machine], round2(secs[rows[i].Machine]/60)

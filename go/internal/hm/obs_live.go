@@ -5,9 +5,9 @@ import (
 	"time"
 )
 
-func onlyDecisions(events []Event) bool {
+func onlySupportingEvents(events []Event) bool {
 	for _, e := range events {
-		if e.Event != "boss.decision" {
+		if e.Event != "boss.decision" && e.Event != "gate.proof_run" {
 			return false
 		}
 	}

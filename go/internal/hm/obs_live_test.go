@@ -102,3 +102,22 @@ func TestObsLocalRunDoesNotOverridePulledTaskOrBypassFilter(t *testing.T) {
 		t.Fatal("local run leaked into another scope")
 	}
 }
+
+func TestObsProofFromAnotherWriterIsResourceUsageOnly(t *testing.T) {
+	now := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	at := now.Add(-time.Hour).Format(time.RFC3339)
+	end := ev(at, "pr.merged", "T-1", "", "www", "", "", nil)
+	proof := ev(at, "gate.proof_run", "T-1", "", "www", "", "", map[string]any{"machine": "local", "seconds": 90.0})
+	end.Machine, proof.Machine = "box-a", "box-b"
+	o := BuildObs([]Event{proof, end}, ObsFilter{}, "box-a", nil, now)
+	p := o.BuildNow(1, "", "box-a", nil, false, nil)
+	if len(p.Running) != 0 || len(o.Tasks) != 1 || o.Tasks["box-a/T-1"].Row.Outcome != "merged" {
+		t.Fatal("proof-only writer counted as a running task")
+	}
+	for _, m := range p.Machines {
+		if m.Machine == "box-b" && m.Proofs == 1 && m.ProofMin == 1.5 {
+			return
+		}
+	}
+	t.Fatalf("missing proof time: %+v", p.Machines)
+}

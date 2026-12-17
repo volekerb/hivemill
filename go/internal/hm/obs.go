@@ -295,6 +295,7 @@ type ObsTask struct {
 
 // Obs is the whole model.
 type Obs struct {
+	proofs    []Event                // includes checks recorded by a machine without its own run
 	UsageRead ObsUsageRead           `json:"usage_read"`
 	dateRange obsDateRange           // report window; Now remains the live clock
 	Now       time.Time              `json:"now"`
@@ -392,6 +393,11 @@ func BuildObs(evs []Event, f ObsFilter, me string, local map[string]SessUsage, n
 		if !f.onMachine(e.Machine) && !inFilter[TaskKey(origin, e.TaskID)] {
 			continue
 		}
+		if e.Event == "gate.proof_run" {
+			proof := e
+			proof.Machine = origin
+			o.proofs = append(o.proofs, proof)
+		}
 		var t *ObsTask
 		if e.TaskID != "" && !noTaskRow(e.Event) {
 			k := TaskKey(origin, e.TaskID)
@@ -449,8 +455,8 @@ func BuildObs(evs []Event, f ObsFilter, me string, local map[string]SessUsage, n
 		costs[id] = s.Usage.USD
 	}
 	for key, t := range o.Tasks {
-		// A boss decision may name a task that was never dispatched.
-		if len(t.Events) > 0 && onlyDecisions(t.Events) {
+		// A decision or a proof may name a task that never ran on this writer.
+		if onlySupportingEvents(t.Events) {
 			delete(o.Tasks, key)
 			continue
 		}
