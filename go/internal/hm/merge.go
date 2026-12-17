@@ -1934,7 +1934,8 @@ func answerLockName(task string) string { return "answer-" + task }
 const (
 	mergeNoteCalling = "calling" // the merge call ran and its end is unknown (a crash, or a PR that could not be read)
 	mergeNoteMerged  = "merged"
-	mergeNoteOpen    = "open" // no merge, or the PR stayed open
+	mergeNoteOpen    = "open"     // no merge, or the PR stayed open
+	mergeNoteAnswer  = "answered" // an answer held the lock since the last merge call: its note is spent
 )
 
 func setMergeNote(l *runnerLock, note, sha string) {

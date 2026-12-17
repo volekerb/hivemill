@@ -1,7 +1,6 @@
 package hm
 
 import (
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -291,7 +290,9 @@ func (r *Runner) holdAnswer(id int64) (*answerHold, error) {
 }
 
 // answerLock takes the answer lock of task, waiting at most AnswerWait for a merge call of the task to end. The answer
-// is never lost: when the wait runs out, or there is no lock file at all, it is recorded without the lock.
+// is never lost: when the wait runs out (a merge call that hangs, a lock file that cannot be opened), it is recorded
+// without the lock and reported as maybe merged. Under the lock it reads the merge note and replaces it with
+// mergeNoteAnswer, so a note an older merge call left is reported by no later answer.
 func (r *Runner) answerLock(task string) *answerHold {
 	if task == "" {
 		return nil
@@ -304,25 +305,25 @@ func (r *Runner) answerLock(task string) *answerHold {
 	end := time.Now().Add(wait)
 	for {
 		l, err := r.lockErr(answerLockName(task), false)
-		switch {
-		case err == nil:
+		if err == nil {
 			b := make([]byte, 64)
 			n, _ := l.ReadAt(b, 0)
 			h.l, h.note = l, strings.SplitN(string(b[:n]), " ", 2)[0]
+			setMergeNote(l, mergeNoteAnswer, "-")
 			return h
-		case !errors.Is(err, errLockBusy):
-			return h // no lock file: no merge call can hold it either
-		case !time.Now().Before(end):
+		}
+		h.waited = true // a holder, or a lock this process cannot take: a merge call may run
+		if !time.Now().Before(end) {
 			h.note = mergeNoteCalling
 			return h
 		}
-		h.waited = true
 		time.Sleep(25 * time.Millisecond)
 	}
 }
 
 // reportMerge says in one line that the PR of the task was merged, or may have been, by the merge call that the answer
-// waited for, before an answer that does not approve was recorded. A note left by an older merge call says nothing.
+// waited for, before an answer that does not approve was recorded. It says nothing when it did not wait, or when the
+// holder it waited for was another answer (whose note is mergeNoteAnswer).
 func (r *Runner) reportMerge(h *answerHold) {
 	if h == nil || !h.waited {
 		return
@@ -341,6 +342,7 @@ func (r *Runner) reportMerge(h *answerHold) {
 		pr = " " + run.PRURL
 	}
 	r.printf("%s: the PR%s %s before this answer was recorded; the answer does not undo a merge\n", h.task, pr, how)
+	_ = r.Log.Emit("ask.after_merge", nil, Event{Data: map[string]any{"task": h.task, "pr": strings.TrimSpace(pr), "merge": how}})
 }
 
 // AskLine is one question as `ask list` prints it.

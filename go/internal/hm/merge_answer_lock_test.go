@@ -227,6 +227,29 @@ func TestMergeAnswerLockLimits(t *testing.T) {
 		}
 	})
 
+	t.Run("an answer that waited for another answer reports nothing", func(t *testing.T) {
+		t.Parallel()
+		c := judgeHold(t, "owner")
+		holdAnswerLock(t, c.r, c.run.Task, mergeNoteCalling).Close() // a crash left the note
+		first := c.r.answerLock(c.run.Task)                          // another answer records
+		if first == nil || first.l == nil {
+			t.Fatal("the first answer did not take the lock")
+		}
+		id := c.openOther(t, c.run.Task)
+		var out bytes.Buffer
+		c.r.Out = &out
+		answerErr := make(chan error, 1)
+		go func() { answerErr <- c.r.closeAsk(id, true, lockNo, "owner", "") }()
+		time.Sleep(100 * time.Millisecond)
+		first.release()
+		if err := <-answerErr; err != nil {
+			t.Fatal(err)
+		}
+		if !answered(t, c.s, id) || out.Len() != 0 {
+			t.Fatalf("answered %v, output %q", answered(t, c.s, id), out.String())
+		}
+	})
+
 	t.Run("answers on other tasks do not wait", func(t *testing.T) {
 		t.Parallel()
 		c := judgeHold(t, "owner")
