@@ -226,20 +226,34 @@ func TestMergeAnswerLockLimits(t *testing.T) {
 		c.overruled(t, id)
 	})
 
-	t.Run("a note left by an older merge call reports nothing", func(t *testing.T) {
+	t.Run("a note left by an older merge call reports only a crashed call, once", func(t *testing.T) {
 		t.Parallel()
 		c := judgeHold(t, "owner")
-		for _, note := range []string{mergeNoteMerged, mergeNoteCalling} {
-			holdAnswerLock(t, c.r, c.run.Task, note).Close()
+		answer := func() string {
+			t.Helper()
 			id := c.openOther(t, c.run.Task)
 			var out bytes.Buffer
 			c.r.Out = &out
 			if err := c.r.closeAsk(id, true, lockNo, "owner", ""); err != nil {
 				t.Fatal(err)
 			}
-			if !answered(t, c.s, id) || out.Len() != 0 {
-				t.Fatalf("note %s: answered %v, output %q", note, answered(t, c.s, id), out.String())
+			if !answered(t, c.s, id) {
+				t.Fatal("the answer was lost")
 			}
+			return out.String()
+		}
+		for _, note := range []string{mergeNoteMerged, mergeNoteCalled, mergeNoteOpen, mergeNoteLooking} {
+			holdAnswerLock(t, c.r, c.run.Task, note).Close()
+			if out := answer(); out != "" {
+				t.Fatalf("note %s: output %q", note, out)
+			}
+		}
+		holdAnswerLock(t, c.r, c.run.Task, mergeNoteCalling).Close() // a merge call that crashed
+		if out := answer(); !strings.Contains(out, "may have been merged before this answer was recorded") {
+			t.Fatalf("a crashed merge call: output %q", out)
+		}
+		if out := answer(); out != "" {
+			t.Fatalf("the crashed call was reported twice: %q", out)
 		}
 	})
 

@@ -1900,6 +1900,7 @@ func (r *Runner) mergeNow(run *Run, sha string, t3 bool) {
 		return
 	}
 	defer al.Close()
+	setMergeNote(al, mergeNoteLooking, sha) // a waiting answer sees the merge side, also in a slow last look
 	// the last look, with nothing but the merge after it
 	if r.stopOverruled(run, sha, nil) {
 		run.Car, run.Rode = nil, false
@@ -1937,6 +1938,7 @@ func answerLockName(task string) string { return "answer-" + task }
 
 // The merge note is the first word of the answer lock file: what the last merge call of the task did.
 const (
+	mergeNoteLooking = "looking" // the last look runs
 	mergeNoteCalling = "calling" // a merge call runs; left behind only by a crash, so its end is unknown
 	mergeNoteCalled  = "called"  // the merge call ended and its outcome is unknown (a PR that could not be read)
 	mergeNoteMerged  = "merged"

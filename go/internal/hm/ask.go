@@ -343,11 +343,11 @@ func (r *Runner) answerLock(task string, wait time.Duration) *answerHold {
 			r.printf("%s: the answer lock cannot be taken (%v); no merge call can run without it, the answer is recorded\n", task, err)
 			return h
 		}
-		if b, rerr := os.ReadFile(file); rerr == nil && mergeNoteWord(b) == mergeNoteCalling {
-			h.waited = true // the holder is a merge call: answers say mergeNoteAnswer while they hold the lock
+		if b, rerr := os.ReadFile(file); rerr == nil && mergeSide(mergeNoteWord(b)) {
+			h.waited = true // the holder is the merge side: answers say mergeNoteAnswer while they hold the lock
 		}
 		if !time.Now().Before(end) {
-			if !h.waited { // the holder was never seen in a merge call: no merge to report
+			if !h.waited { // the holder was never seen on the merge side: another answer, no merge to report
 				r.printf("%s: the answer lock stayed taken for %s; the answer is recorded without it\n", task, wait)
 				return h
 			}
@@ -358,23 +358,30 @@ func (r *Runner) answerLock(task string, wait time.Duration) *answerHold {
 	}
 }
 
+// mergeSide reports whether a note is the merge side's while it holds the lock (or a crash left it).
+func mergeSide(note string) bool { return note == mergeNoteLooking || note == mergeNoteCalling }
+
 // mergeNoteWord is the first word of a merge note.
 func mergeNoteWord(b []byte) string {
 	return strings.SplitN(strings.TrimSpace(string(b)), " ", 2)[0]
 }
 
-// reportMerge says in one line, and to the owner, that the PR of the task was merged, or may have been, by the merge
-// call that the answer waited for, before an answer that does not approve was recorded. It says nothing when the
-// answer waited for no merge call.
+// reportMerge says in one line, and to the owner, that the PR of the task was merged, or may have been, before an
+// answer that does not approve was recorded: by the merge call that the answer waited for, or by one that crashed in
+// the call (its note still says mergeNoteCalling). It says nothing when the answer waited for no merge call.
 func (r *Runner) reportMerge(h *answerHold) {
-	if h == nil || !h.waited {
+	if h == nil {
 		return
 	}
 	how := ""
-	switch h.note {
-	case mergeNoteMerged:
+	switch {
+	case h.note == mergeNoteCalling: // a merge call that hangs, or one that crashed: reported once, release spends it
+		how = "may have been merged"
+	case !h.waited:
+		return
+	case h.note == mergeNoteMerged:
 		how = "was merged"
-	case mergeNoteCalling, mergeNoteCalled:
+	case h.note == mergeNoteCalled:
 		how = "may have been merged"
 	default:
 		return
