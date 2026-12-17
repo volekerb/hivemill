@@ -182,6 +182,7 @@ func TestUvRunNestedAndStdinScanned(t *testing.T) {
 		"uv run --script /dev/stdin" + heredoc, "uv run --foo bar uv run python3" + heredoc, "uv run --foo bar uv run -" + heredoc,
 		"uv run -- -" + heredoc, "uv run --foo bar -- -" + heredoc, "uv run --foo bar env python3" + heredoc,
 		"uv run --foo bar python3" + heredoc, "uv run --foo bar python3" + literal, pipe + "uv run --foo bar python3",
+		"uv run - < <(printf x)", "uv run --foo bar python3 < <(printf x)",
 		"cat <<'EOF' | uv run python3\n" + uvPyPush + "\nEOF",
 		"uv run python3 <<'EOF'\nimport os; os.system('gh pr merge 1')\nEOF",
 		"uv run python3 <<'EOF'\nimport zipfile; zipfile.ZipFile('a').extractall('x')\nEOF",

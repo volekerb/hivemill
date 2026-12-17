@@ -236,6 +236,10 @@ func (a *Analyzer) saveShellState() func() {
 
 // uvStdinScan runs the stdin scan of the no-push roles on every text the channel carries to the interpreter name.
 func (a *Analyzer) uvStdinScan(name string, ch stdinChannel) error {
+	if ch.proc { // T-2493: a process substitution on stdin cannot be attached to the scan
+		return blockf("`" + name + "` reading its program from a process substitution on stdin cannot be inspected; " +
+			"write the code to a file and run that")
+	}
 	for _, h := range ch.hs {
 		if err := a.stdinScan(name, h); err != nil {
 			return err
