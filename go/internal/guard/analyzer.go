@@ -53,6 +53,7 @@ type Analyzer struct {
 
 	downloadScans     map[string]downloadScan // T-2527: the last substDownloads result of each download tool
 	downloadScanCount int                     // how many texts substDownloads scanned
+	downloadRawCount  int                     // how many times persistDownload judged the names of a scan
 }
 
 // NewAnalyzer is a port of Analyzer.__init__.

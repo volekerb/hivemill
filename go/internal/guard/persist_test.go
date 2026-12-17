@@ -879,6 +879,12 @@ func TestDownloadExpansionBounded(t *testing.T) {
 		run(wgets+"wget -O $(echo ~/.bashrc) https://h/a\n", 1, true)
 		run(curls+"curl -o ~/.bashrc https://h/a\n", 1, true)
 		run(wgets+"wget -O ~/.bashrc https://h/a\n"+wgets, 1, true)
+		// the names of the commands with a substitution are judged once for the text, not once per download command
+		before := a.downloadRawCount
+		run(curls, 1, false)
+		if got := a.downloadRawCount - before; got != 1 {
+			t.Errorf("names of one text judged %d times, want 1", got)
+		}
 	})
 
 	for _, cmd := range []string{"curl -fsSLo /tmp/a.tgz https://example.com/a.tgz", "curl -O 'https://example.com/{a,b}.tgz'",

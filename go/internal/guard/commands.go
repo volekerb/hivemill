@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -2154,6 +2155,57 @@ func rawDownloadWords(text, name string) [][]string {
 type downloadScan struct {
 	text string
 	cmds [][]string
+	// the verdict of persistDownload's pass over cmds, kept for the variables and directory it was reached with
+	rawKey  string
+	rawErr  error
+	rawDone bool
+}
+
+// downloadStateKey names what downloadTargets reads from the analyzer: the variables and the config directory.
+func (a *Analyzer) downloadStateKey() string {
+	keys := make([]string, 0, len(a.vars))
+	for k := range a.vars {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	b.WriteString(strconv.FormatBool(a.ccwdKnown))
+	b.WriteString("\x00" + a.ccwd)
+	for _, k := range keys {
+		b.WriteString("\x00" + k + "=" + a.vars[k])
+	}
+	return b.String()
+}
+
+// substDownloadsBlock judges the names in the commands substDownloads lists, once per text, tool and state.
+func (a *Analyzer) substDownloadsBlock(name string) error {
+	cmds := a.substDownloads(name)
+	if len(cmds) == 0 {
+		return nil
+	}
+	key := a.downloadStateKey()
+	scan := a.downloadScans[name]
+	if scan.rawDone && scan.rawKey == key {
+		return scan.rawErr
+	}
+	var err error
+	for _, words := range cmds {
+		// this text may never run, so only its names count: a command that runs had its verdict in persistDownload
+		raw, _ := a.downloadTargets(name, words, stdinChannel{})
+		for _, t := range raw { // a substitution that spells a protected name, also together with the text around it
+			if hasSubst(t) && (PersistCode(t) || PersistCode(strings.NewReplacer(")", "", "`", "").Replace(t))) {
+				err = blockf("`" + name + "` downloading onto a path built by a substitution that names a protected config/init file: " + persistWhy)
+				break
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	scan.rawKey, scan.rawErr, scan.rawDone = key, err, true
+	a.downloadScans[name] = scan
+	a.downloadRawCount++
+	return err
 }
 
 // substDownloads lists the name commands of the script text that have a substitution in their words. The text is scanned
@@ -2483,14 +2535,8 @@ func (a *Analyzer) persistDownload(name string, args []string, stdin stdinChanne
 		return blockf("`" + name + "` with an output name from its variables or from stdin settings, which cannot be checked against " +
 			"the protected config/init files; write the name out as an option")
 	}
-	for _, words := range a.substDownloads(name) {
-		// this text may never run, so only its names count: a command that runs had its verdict above
-		raw, _ := a.downloadTargets(name, words, stdinChannel{})
-		for _, t := range raw { // a substitution that spells a protected name, also together with the text around it
-			if hasSubst(t) && (PersistCode(t) || PersistCode(strings.NewReplacer(")", "", "`", "").Replace(t))) {
-				return blockf("`" + name + "` downloading onto a path built by a substitution that names a protected config/init file: " + persistWhy)
-			}
-		}
+	if err := a.substDownloadsBlock(name); err != nil {
+		return err
 	}
 	for _, t := range targets {
 		if !a.ordinaryVarPath(t) && a.persistHit(t, false, true) {
