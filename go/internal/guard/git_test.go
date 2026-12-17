@@ -978,7 +978,6 @@ func TestGitRunnersFiltersAndDiffOptions(t *testing.T) {
 		`git filter-branch -d $X HEAD`,
 		`git filter-branch --original * HEAD`,
 		`git filter-branch --msg-filter cat* HEAD`,
-		`git rebase -x ./x* HEAD~1`,
 	} {
 		err := f.check(cmd, f.wt, "coder")
 		if err == nil || IsDelegate(err) {
@@ -994,6 +993,8 @@ func TestGitRunnersFiltersAndDiffOptions(t *testing.T) {
 		"git difftool -O order.txt -x ./x.sh HEAD",
 		"git difftool --tool vimdiff -x ./x.sh HEAD",
 		"git rebase --onto main -x ./x.sh HEAD~1",
+		"git filter-branch --index-filter 'git rm --cached --ignore-unmatch *.log' HEAD",
+		`git rebase -x 'go test ./... -run "Test*"' HEAD~1`,
 	} {
 		f.allowed(t, cmd, f.wt, "coder")
 	}
