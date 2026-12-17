@@ -1,6 +1,7 @@
 package hm
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -204,8 +205,19 @@ func (r *Runner) closeAskAt(id int64, answered bool, text, by, via, seen string)
 			return fmt.Errorf("%w: %s", ErrRefused, why)
 		}
 	}
-	if err := s.CloseAskAt(id, status, strings.TrimSpace(text), by, seen); err != nil {
+	note, l := "", (*runnerLock)(nil)
+	if before != nil && before.Task != "" { // no answer lands between the last look and the merge call (mergeNow)
+		l, note = r.answerLock(before.Task)
+	}
+	err = s.CloseAskAt(id, status, strings.TrimSpace(text), by, seen)
+	if l != nil {
+		l.Close() // the merge call may go on: the answer is recorded
+	}
+	if err != nil {
 		return err
+	}
+	if note != "" && !approves(text) {
+		r.reportMerge(before.Task, note)
 	}
 	if before != nil && strings.HasPrefix(before.Ref, manualRefPrefix) && manualRewrite(text) { // the owner sends the task back to draft
 		if err := r.rewriteManual(s, before); err != nil {
@@ -237,6 +249,51 @@ func (r *Runner) closeAskAt(id int64, answered bool, text, by, via, seen string)
 		r.ownerAlert("hivemill-"+by+"-answer", fmt.Sprintf("the %s answered %s: %s", by, what, strings.TrimSpace(text)))
 	}
 	return nil
+}
+
+// answerLock takes the answer lock of task, waiting at most AnswerWait for a merge call of the task to end. It returns
+// the lock (nil when it was not taken: the answer is recorded anyway, never lost) and the merge note: what the last
+// merge call did, mergeNoteCalling when the wait ran out.
+func (r *Runner) answerLock(task string) (*runnerLock, string) {
+	wait := r.AnswerWait
+	if wait <= 0 {
+		wait = 2 * time.Minute
+	}
+	end := time.Now().Add(wait)
+	for {
+		l, err := r.lockErr(answerLockName(task), false)
+		switch {
+		case err == nil:
+			b := make([]byte, 64)
+			n, _ := l.ReadAt(b, 0)
+			note, _, _ := strings.Cut(string(b[:n]), " ")
+			return l, note
+		case !errors.Is(err, errLockBusy):
+			return nil, "" // no lock file at all: no merge call can hold it either
+		case !time.Now().Before(end):
+			return nil, mergeNoteCalling
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+// reportMerge says in one line that the PR of task was merged, or may have been, before an answer that does not
+// approve was recorded.
+func (r *Runner) reportMerge(task, note string) {
+	how := ""
+	switch note {
+	case mergeNoteMerged:
+		how = "was merged"
+	case mergeNoteCalling:
+		how = "may have been merged"
+	default:
+		return
+	}
+	pr := ""
+	if run, err := r.Store.Run(task); err == nil && run != nil && run.PRURL != "" {
+		pr = " " + run.PRURL
+	}
+	r.printf("%s: the PR%s %s before this answer was recorded; the answer does not undo a merge\n", task, pr, how)
 }
 
 // AskLine is one question as `ask list` prints it.
