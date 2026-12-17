@@ -1008,11 +1008,11 @@ func (a *Analyzer) gitRunners(rest []string, depth int) error {
 		}
 		return a.gitInner("git "+sub+" "+word, inner, depth, sub == "bisect")
 	case "rebase":
-		return a.gitExecOpts(sub, args, 'x', "--exec", "XsCS", "", "", depth)
+		return a.gitExecOpts(sub, args, 'x', "--exec", "XsCS", "", "", []string{"--onto", "--strategy", "--strategy-option"}, depth)
 	case "difftool":
 		// T-1143: difftool reads a value only for its own -t and -x. Any other short option goes to git diff whole,
 		// and the word after it is read again by difftool, so -O, -S and -G end their group without taking it.
-		return a.gitExecOpts(sub, args, 'x', "--extcmd", "t", "OSG", "dyg", depth)
+		return a.gitExecOpts(sub, args, 'x', "--extcmd", "t", "OSG", "dyg", []string{"--tool", "--rotate-to", "--skip-to"}, depth)
 	case "filter-branch":
 		return a.gitFilterBranch(args, depth)
 	}
@@ -1094,22 +1094,37 @@ func (a *Analyzer) gitInner(what string, words []string, depth int, quote bool) 
 // gitExecOpts finds the exec option of sub. valued lists the short options whose value ends their group or, at the
 // end of it, takes the next word; ends lists short options that end their group without taking a word. When known is
 // not empty, a short option outside known, valued and short makes git pass the rest of the group on unread, so an
-// exec letter after it takes no word: its value is checked, and the next word is still read as an option.
-func (a *Analyzer) gitExecOpts(sub string, args []string, short byte, long, valued, ends, known string, depth int) error {
+// exec letter after it takes no word: its value is checked, and the next word is still read as an option, and a
+// value letter after it takes no word either. longValued lists long options that take the next word as their value:
+// that word is read the same unread way, so a value like -t cannot make the scan skip a real exec option after it.
+func (a *Analyzer) gitExecOpts(sub string, args []string, short byte, long, valued, ends, known string, longValued []string,
+	depth int) error {
 	k := 0
+	valueNext := false
 	for k < len(args) {
 		tok := args[k]
 		k++
-		if tok == "--" {
+		isValue := valueNext
+		valueNext = false
+		if tok == "--" && !isValue {
 			return nil
 		}
 		if strings.HasPrefix(tok, "--") {
 			name, val, hasEq := strings.Cut(tok, "=")
+			if !hasEq && len(name) > 2 && !isValue {
+				for _, lv := range longValued {
+					if strings.HasPrefix(lv, name) {
+						valueNext = true
+					}
+				}
+			}
 			if len(name) > 2 && strings.HasPrefix(long, name) {
 				if !hasEq {
 					if k < len(args) {
 						val = args[k]
-						k++
+						if !isValue {
+							k++
+						}
 					} else {
 						val = ""
 					}
@@ -1125,7 +1140,7 @@ func (a *Analyzer) gitExecOpts(sub string, args []string, short byte, long, valu
 			continue
 		}
 		if strings.HasPrefix(tok, "-") && len(tok) > 1 {
-			unread := false
+			unread := isValue
 			for n := 1; n < len(tok); n++ {
 				c := tok[n]
 				if c == short {
@@ -1150,7 +1165,7 @@ func (a *Analyzer) gitExecOpts(sub string, args []string, short byte, long, valu
 					break
 				}
 				if strings.ContainsRune(valued, rune(c)) {
-					if n == len(tok)-1 && c != 'S' {
+					if n == len(tok)-1 && c != 'S' && !unread {
 						k++
 					}
 					break
@@ -1208,6 +1223,9 @@ func (a *Analyzer) xargsGit(gargs []string) error {
 	sub := gargs[i]
 	if sub == "rebase" || sub == "difftool" {
 		return blockf("xargs git " + sub + ": stdin adds arguments, so the -x/--exec command cannot be inspected; run git " + sub + " directly")
+	}
+	if sub == "filter-branch" {
+		return blockf("xargs git filter-branch: stdin adds arguments, so a filter command cannot be inspected; run git filter-branch directly")
 	}
 	if sub == "submodule" || sub == "bisect" {
 		run := "foreach"

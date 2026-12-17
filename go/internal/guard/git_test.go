@@ -966,6 +966,13 @@ func TestGitRunnersFiltersAndDiffOptions(t *testing.T) {
 		`git difftool -G -x '` + push + `' HEAD`,
 		`git difftool -Ix '-x` + push + `' HEAD`,
 		`git difftool -d -x '` + push + `'`,
+		`git difftool -It -x '` + push + `' HEAD`,
+		`git difftool -yIt -x '` + push + `' HEAD`,
+		`git difftool --tool -t -x '` + push + `' HEAD`,
+		`git difftool --tool -- -x '` + push + `' HEAD`,
+		`git difftool --tool --extcmd '-x` + push + `' HEAD`,
+		`git rebase --onto -s -x '` + push + `' HEAD~1`,
+		`printf x | xargs git filter-branch`,
 	} {
 		err := f.check(cmd, f.wt, "coder")
 		if err == nil || IsDelegate(err) {
@@ -979,6 +986,8 @@ func TestGitRunnersFiltersAndDiffOptions(t *testing.T) {
 		"git difftool -t vimdiff HEAD",
 		"git difftool -y -x 'diff -u' HEAD",
 		"git difftool -O order.txt -x ./x.sh HEAD",
+		"git difftool --tool vimdiff -x ./x.sh HEAD",
+		"git rebase --onto main -x ./x.sh HEAD~1",
 	} {
 		f.allowed(t, cmd, f.wt, "coder")
 	}
