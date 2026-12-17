@@ -64,6 +64,9 @@ func TestEvalConflictDeadlineLocalCIPending(t *testing.T) {
 	f.r.gated(f.run)
 	f.judged(t, "local CI pending after")
 	f.judged(t, "CONFLICTING with main")
+	if j := f.r.localJobOf(f.run.Task, headA); j != nil {
+		t.Fatalf("the local CI job still runs after the judge started: %+v", j)
+	}
 }
 
 func TestTimeoutNoteKeepsFailedRows(t *testing.T) {

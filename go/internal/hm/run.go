@@ -1269,6 +1269,9 @@ func (r *Runner) gated(run *Run) {
 		if none {
 			if err := r.localCI(run, pr.HeadRefOid); err != nil {
 				if conflictDue && errors.Is(err, errLocalCIRunning) {
+					if j := r.localJobOf(run.Task, pr.HeadRefOid); j != nil {
+						r.dropCIJob(j) // nothing reads its result once the judge starts: free the slot
+					}
 					r.evalJudgeConflict(run, fmt.Sprintf("local CI pending after %d s (ci_timeout_s)", limit))
 					return
 				}
