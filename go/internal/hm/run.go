@@ -1253,6 +1253,7 @@ func (r *Runner) gated(run *Run) {
 		var verdict string
 		var failed []string       // ci_gate none: what failed in gate_cmd
 		var rows []map[string]any // PR checks: the failed rows, for their logs
+		unsettled := false        // PR checks: green, held as pending until it settles
 		none, err := r.ciMode(run.Project)
 		if err != nil {
 			run.MergeHold = err.Error()
@@ -1280,8 +1281,13 @@ func (r *Runner) gated(run *Run) {
 				run.CI.Green = now.Unix()
 			}
 			if verdict == "green" && !r.ciSettled(run, pr.Checks, now) {
-				verdict = "pending"
+				verdict, unsettled = "pending", true
 			}
+		}
+		if judgeOnly(run) && !conflict && pr.Mergeable != "MERGEABLE" && verdict != "pending" {
+			run.MergeHold = "the judge waits for GitHub to compute whether the PR can merge (mergeable " + or(pr.Mergeable, "empty") + ")"
+			r.ciOverdue(run, now)
+			return
 		}
 		switch verdict {
 		case "red":
@@ -1313,7 +1319,11 @@ func (r *Runner) gated(run *Run) {
 		case "pending":
 			// a conflicting head may never get its PR checks: past ci_timeout_s the judge reads it as it stands
 			if limit := int64(cfgInt(r.Store, "ci_timeout_s")); conflict && !none && now.Unix()-run.CI.Conflict >= limit {
-				r.evalJudgeConflict(run, fmt.Sprintf("pending after %d s (ci_timeout_s)", limit))
+				state := "pending"
+				if unsettled {
+					state = "green so far, not settled (a required check may be missing)"
+				}
+				r.evalJudgeConflict(run, fmt.Sprintf("%s after %d s (ci_timeout_s)", state, limit))
 				return
 			}
 			fallthrough

@@ -26,11 +26,12 @@ const (
 // CIWait is the runner's wait for one head's checks (Run.CI; nil outside a wait).
 type CIWait struct {
 	Head          string
-	Since, Polled int64 // unix seconds: the wait began, the last poll
-	Green         int64 // unix seconds: the first of the green reads in a row (0: the last read was not green)
-	Alerted       bool  // the timeout alert was sent
-	QueueNoted    bool  // the queue wait of the local job was reported (ci.queue_wait)
-	Conflict      int64 // unix seconds: a judge-only eval first saw this head CONFLICTING (run.go gated)
+	Since, Polled int64  // unix seconds: the wait began, the last poll
+	Green         int64  // unix seconds: the first of the green reads in a row (0: the last read was not green)
+	Alerted       bool   // the timeout alert was sent
+	QueueNoted    bool   // the queue wait of the local job was reported (ci.queue_wait)
+	Conflict      int64  // unix seconds: a judge-only eval first saw this head CONFLICTING (run.go gated)
+	Red           string // the failed checks of this head a judge-only eval already counted as a red round (eval.go)
 }
 
 // ciInterval is ci_poll_s less a little slack: the daemon passes about that often, and a pass that comes a moment early
