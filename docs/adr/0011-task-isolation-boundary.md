@@ -37,7 +37,8 @@ Proposed:
 
 1. **Boundary (Linux, local and remote).** Each task session, judge session, proof, Stop-hook gate command and CI job
    runs in its own user, mount, process, IPC and network namespaces started by `bwrap`, in a cgroup with memory,
-   process and CPU limits. Nothing of the host is visible unless the launch policy mounts it.
+   process and CPU limits. The gate, proofs and CI jobs run as broker verbs in a second sandbox without network or
+   credentials (see "Gate sandbox"). Nothing of the host is visible unless the launch policy mounts it.
 2. **One launch policy.** All paths, including resume and remote placement, build the same typed policy and go through
    one executor. The effective backend and policy are recorded per attempt.
 3. **Fail closed.** Where isolation is required and the backend or a limit is not available, the run does not start.
@@ -95,7 +96,8 @@ A run's commits reach GitHub only through the broker, in four steps:
 2. The broker fetches the commits into its own repository on the host, which no run can write.
 3. The broker checks them there: the branch belongs to the task, the base is the recorded base, size and file-mode
    limits hold, paths stay inside the repository, no submodule or symlink escape, and protected paths (such as the
-   workflow and guard files) are only changed where the task is allowed to.
+   workflow and guard files) are only changed where a field of the task record allows it. The field is set by the
+   planner or owner on the host side, and the broker reads it from there; a run cannot write it.
 4. Only then the broker pushes from its own repository, with its own credential, and records the pushed commit for the
    attempt.
 
@@ -137,7 +139,8 @@ over ssh keeps its transport outside and runs the tests inside the backend on th
 ### Spike before S1
 
 A throwaway spike, not merged, answers the unknowns before S1 starts. It is run on one disposable host with `go`
-tooling and the real multiplexer. Go only if every line passes.
+tooling and the real multiplexer. Go only if every line passes. Any no-go stops the plan and goes back to the owner with the numbers, with a proposed
+redesign, an accepted cost or an abandoned step.
 
 | Check | Go | No-go |
 |---|---|---|
@@ -151,7 +154,6 @@ tooling and the real multiplexer. Go only if every line passes.
 | Start overhead of the sandbox itself | At most 100 ms | More |
 | Host restrictions on unprivileged namespaces | Allowed, or the probe refuses clearly | Silent failure |
 
-A no-go on the multiplexer or the token line stops the plan and goes back to the owner with the numbers.
 
 ### iOS and Xcode on Macs
 
@@ -185,7 +187,9 @@ The warm cache is read-only and shared, so it is not counted per run.
 
 ### Steps
 
-The steps update the audit's S1 to S7 graph. None is approved. The first sandbox step is S3.
+The steps below supersede the grouping of the audit's S1 to S7 graph where they differ and add rows it lacks (gate
+sandbox, commit import, host-side usage, disk caps, the spike). Each PR in the graph is placed in the step named here.
+None is approved. The first sandbox step is S3.
 
 | Step | What it builds | Also in the step |
 |---|---|---|
@@ -209,15 +213,16 @@ The steps update the audit's S1 to S7 graph. None is approved. The first sandbox
 | Remote gate over ssh under required isolation? | Ship step outside and tests inside; or refuse such projects | Ship step outside, tests inside; refuse until built | S6 remote gate |
 | What network policy? | Deny by default with per-role allowlists; or open egress with logging | Deny by default; no network for proofs, gate and CI | S2 proxy |
 | What are the disk limits? | The starting values above; or other numbers | The starting values, tuned at S7 | S5 and S7 |
+| How is credential delivery done? | Broker does push, PR and reads, no GitHub write token in a run; or a token file inside | Broker; no GitHub token in a run, proofs, gate or CI | S2 |
 | Who accepts the cost? | Accept at the S7 canary; or set a limit now | At S7 with measured numbers | S7 opt-in |
 
 ## Consequences
 
 - Credentials, the factory database, other repositories and host control sockets are no longer reachable from a run,
   once S1 to S3 are built. Until then nothing changes, and SECURITY.md stays correct as written.
-- Code in a session can still use whatever the session is given: its Claude token and the allowed destinations. A
+- Code in a session can still use whatever the session is given: its Claude token and the allowed destinations (the model API; GitHub is reached through the broker, not the allowlist). A
   kernel vulnerability crosses the boundary. Both stay documented limits.
-- Disk use is not bounded by this backend on the audit host. It is reported as unsupported, not claimed.
+- Disk use is not bounded by this backend on the audit host. The runner's per-run and total caps ("Rollback and disk") do that, and the backend is not claimed to.
 - The broker and the proxy are new trusted components and the main new code. Hooks, `hivemill` calls from sessions,
   git access and caches all change behaviour.
 - Linux hosts must allow unprivileged user namespaces. Some distributions restrict them; the probe refuses there.
