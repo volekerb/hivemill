@@ -92,4 +92,22 @@ Branches with unmerged commits whose PR is merged or closed but at a different h
 
 ## After
 
-To be filled in after the owner runs `hivemill branches prune --apply`: the remaining origin, local and worktree counts, and the number of branches deleted and refused.
+Prune date: 2026-12-15 (owner approval of question 405, run by the boss). Measured 2026-12-17.
+
+Reported by the boss after the prune (not re-measured): exit 0; deleted 707; refused 0; keep 213; owner 99. These are audit rows, local and remote branches together. GitHub showed 40 branches for this repository right after the prune; before it origin had 748.
+
+Measured now with `hivemill branches audit --project factory` (330 rows) and `git ls-remote --heads origin`:
+
+| Count | Measured |
+| --- | ---: |
+| Origin branches (`git ls-remote --heads origin`) | 60 |
+| Audit rows, remote | 59 |
+| Audit rows, local | 241 |
+| Audit rows, worktree | 30 |
+| Class KEEP | 71 |
+| Class DELETABLE | 160 |
+| Class OWNER | 99 |
+
+Comparison: the deleted count, 707, equals the planned upper bound of 707, with 0 refused. The reported and measured counts differ because the audit rows count local and remote branches together, so they cannot be subtracted from the origin count of 748. The audit is a live scan: origin went from 40 right after the prune to 60 now, so branches were created since the prune, and the measured KEEP and DELETABLE rows (71 and 160) describe today's state, not the state at the prune. The OWNER count (99) is unchanged.
+
+Branches with unique commits and no PR stay (class OWNER). The owner approved only the finished ones, those whose PR was merged or closed at that head or that have no unique commits, so the owner list above was not pruned.
