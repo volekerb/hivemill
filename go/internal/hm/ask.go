@@ -282,8 +282,12 @@ func (h *answerHold) release() {
 	if h == nil || h.l == nil {
 		return
 	}
+	prev := h.prev
+	if h.note == mergeNoteCalling { // the lock is free, so the call that wrote it ended: no answer may wait on it
+		prev = []byte(mergeNoteCalled + strings.TrimPrefix(string(prev), mergeNoteCalling))
+	}
 	if h.l.Truncate(0) == nil {
-		_, _ = h.l.WriteAt(h.prev, 0)
+		_, _ = h.l.WriteAt(prev, 0)
 	}
 	h.l.Close()
 	h.l = nil
@@ -304,7 +308,7 @@ func (r *Runner) holdAnswer(id int64) (*answerHold, error) {
 }
 
 // consoleAnswerWait bounds the wait of an answer from the obs console, which holds a page request open meanwhile.
-const consoleAnswerWait = 15 * time.Second
+const consoleAnswerWait = time.Minute
 
 func (r *Runner) answerWait() time.Duration {
 	if r.AnswerWait > 0 {
@@ -343,7 +347,11 @@ func (r *Runner) answerLock(task string, wait time.Duration) *answerHold {
 			h.waited = true // the holder is a merge call: answers say mergeNoteAnswer while they hold the lock
 		}
 		if !time.Now().Before(end) {
-			h.waited, h.note = true, mergeNoteCalling
+			if !h.waited { // the holder was never seen in a merge call: no merge to report
+				r.printf("%s: the answer lock stayed taken for %s; the answer is recorded without it\n", task, wait)
+				return h
+			}
+			h.note = mergeNoteCalling
 			return h
 		}
 		time.Sleep(25 * time.Millisecond)
@@ -366,7 +374,7 @@ func (r *Runner) reportMerge(h *answerHold) {
 	switch h.note {
 	case mergeNoteMerged:
 		how = "was merged"
-	case mergeNoteCalling:
+	case mergeNoteCalling, mergeNoteCalled:
 		how = "may have been merged"
 	default:
 		return

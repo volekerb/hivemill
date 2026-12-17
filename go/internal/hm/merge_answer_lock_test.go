@@ -143,6 +143,21 @@ func TestMergeAnswerLockLimits(t *testing.T) {
 		}
 	})
 
+	t.Run("a wait that ran out behind no merge call reports no merge", func(t *testing.T) {
+		t.Parallel()
+		c := judgeHold(t, "owner")
+		holdAnswerLock(t, c.r, c.run.Task, mergeNoteAnswer) // another answer that hangs
+		id := c.openOther(t, c.run.Task)
+		var out bytes.Buffer
+		c.r.Out, c.r.AnswerWait = &out, 100*time.Millisecond
+		if err := c.r.closeAsk(id, true, lockNo, "owner", ""); err != nil {
+			t.Fatal(err)
+		}
+		if !answered(t, c.s, id) || strings.Contains(out.String(), "merged") || !strings.Contains(out.String(), "recorded without it") {
+			t.Fatalf("answered %v, output %q", answered(t, c.s, id), out.String())
+		}
+	})
+
 	t.Run("an approving answer reports nothing", func(t *testing.T) {
 		t.Parallel()
 		c := judgeHold(t, "owner")

@@ -1916,6 +1916,7 @@ func (r *Runner) mergeNow(run *Run, sha string, t3 bool) {
 		al.Close() // the merge call is over: a waiting answer need not wait out the bookkeeping too
 		r.finish(run, pr)
 	case rc != 0:
+		setMergeNote(al, mergeNoteCalled, sha) // the PR could not be read: the outcome is unknown
 		if err == nil {
 			setMergeNote(al, mergeNoteOpen, sha)
 			run.Unattended = false // not merged: a later merge by hand is not the runner's
@@ -1923,6 +1924,7 @@ func (r *Runner) mergeNow(run *Run, sha string, t3 bool) {
 		}
 		run.MergeHold = "gh pr merge failed: " + firstLine(errs)
 	default:
+		setMergeNote(al, mergeNoteCalled, sha)
 		run.MergeHold = "merge not confirmed yet"
 	}
 }
@@ -1935,7 +1937,8 @@ func answerLockName(task string) string { return "answer-" + task }
 
 // The merge note is the first word of the answer lock file: what the last merge call of the task did.
 const (
-	mergeNoteCalling = "calling" // the merge call ran and its end is unknown (a crash, or a PR that could not be read)
+	mergeNoteCalling = "calling" // a merge call runs; left behind only by a crash, so its end is unknown
+	mergeNoteCalled  = "called"  // the merge call ended and its outcome is unknown (a PR that could not be read)
 	mergeNoteMerged  = "merged"
 	mergeNoteOpen    = "open"     // no merge, or the PR stayed open
 	mergeNoteAnswer  = "answered" // an answer held the lock since the last merge call: its note is spent
