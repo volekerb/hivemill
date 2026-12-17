@@ -856,6 +856,12 @@ func TestGitPushPinAliasUnreadable(t *testing.T) {
 	refused := []string{
 		// T-1015: the alias is a shell or interpreter that reads its program from stdin
 		"echo 'git push origin main' | git -c 'alias.x=!sh' x",
+		"git -c 'alias.x=!R --vanilla -q' x < f",
+		"git -c 'alias.x=!sqlite3 db' x < f",
+		"git -c 'alias.x=-c core.editor=\"sh f.sh\" commit' x",
+		"git -c 'alias.x=-c pager.log=less log' x",
+		"git -c alias.y=subtree -c 'alias.x=!echo push --prefix=a origin main | xargs git y' x",
+		"git -c alias.rbs=rebase -c help.autocorrect=1 rsb -x 'git push origin HEAD:main' HEAD~1",
 		"cat f | git -c 'alias.x=!sh' x",
 		"git -c 'alias.x=!sh' x",
 		"git -c 'alias.X=!sh' x f.sh",

@@ -1147,6 +1147,9 @@ func (a *Analyzer) xargsGit(gargs []string) error {
 			i++
 		}
 	}
+	if i < len(gargs) && in(a.gitAliases, strings.ToLower(gargs[i])) {
+		return blockf("xargs git " + gargs[i] + " runs an alias an outer git command sets: " + gitPinAliasAdvice)
+	}
 	if i >= len(gargs) || !reGitSubcommand.MatchString(gargs[i]) || in(xargsGitForbidden, gargs[i]) {
 		return blockf("xargs git: the subcommand would come from stdin or could be push; coders push only " +
 			"`git push origin HEAD:factory/<task id>` as the whole command: write `git <subcommand> ...` directly")
@@ -1304,6 +1307,9 @@ func (a *Analyzer) gitPinAliasReadable(cfg string) error {
 		if reGitAliasAssign.MatchString(gitPinConfigValue(words[i], words, i)) {
 			return blockf("git -c alias.<x> whose body sets another alias: " + gitPinAliasAdvice)
 		}
+		if gitPinBodyRunsConfig(gitPinConfigValue(words[i], words, i), gitPinConfigEnvKey(words[i], words, i)) {
+			return blockf("git -c alias.<x> whose body sets a config key that runs a command: " + gitPinAliasAdvice)
+		}
 		if in(GitValueOpts, words[i]) {
 			i++
 		}
@@ -1320,6 +1326,9 @@ func (a *Analyzer) gitPinAliasRun(rest []string, sub, depth int) error {
 		return blockf("git " + rest[sub] + " runs an alias an outer git command sets: " + gitPinAliasAdvice)
 	}
 	bodies := gitPinAliasBodies(rest[:sub])
+	if len(bodies) > 0 && gitPinAutocorrect(rest[:sub]) { // git can run an alias for a misspelled subcommand
+		return blockf("git -c alias.<x> with -c help.autocorrect: " + gitPinAliasAdvice)
+	}
 	body, ok := bodies[name]
 	if !ok || strings.HasPrefix(body, "!") {
 		return nil
@@ -1350,6 +1359,46 @@ func (a *Analyzer) gitPinAliasRun(rest []string, sub, depth int) error {
 	err = a.gitRunners(words, depth)
 	a.inGitAlias = outer
 	return err
+}
+
+// gitPinBodyRunsConfig reports whether a `-c` value or `--config-env` key in an alias body sets a key that runs a
+// command, so the command would not be inspected (T-1049).
+func gitPinBodyRunsConfig(cfg, envKey string) bool {
+	key := envKey
+	if cfg != "" {
+		k, v, _ := strings.Cut(cfg, "=")
+		if strings.HasPrefix(strings.TrimSpace(v), "!") {
+			return true
+		}
+		if in(gitPinPlainPagers, v) && strings.EqualFold(k, "core.pager") {
+			return false // a literal pager the guard can read
+		}
+		key = k
+	}
+	if eq := strings.IndexByte(key, '='); eq >= 0 {
+		key = key[:eq]
+	}
+	key = strings.ToLower(key)
+	return key != "" && (in(GitCmdKeys, key) || strings.HasPrefix(key, "pager.") || strings.HasPrefix(key, "include") ||
+		strings.HasSuffix(key, ".command") || strings.HasSuffix(key, ".program") || strings.HasSuffix(key, ".helper") ||
+		strings.ContainsAny(key, "$`{*?["))
+}
+
+var gitPinPlainPagers = set("cat", "less", "more", "")
+
+// gitPinAutocorrect reports whether opts set help.autocorrect, under which git may run an alias for an unknown
+// subcommand the alias check never sees.
+func gitPinAutocorrect(opts []string) bool {
+	for i := 0; i < len(opts); i++ {
+		key := gitPinConfigEnvKey(opts[i], opts, i)
+		if cfg := gitPinConfigValue(opts[i], opts, i); cfg != "" {
+			key = cfg
+		}
+		if k, _, _ := strings.Cut(key, "="); strings.EqualFold(k, "help.autocorrect") {
+			return true
+		}
+	}
+	return false
 }
 
 // gitPinAliasBodies maps each alias the `-c` options in opts set, in lower case, to its body.
@@ -1581,10 +1630,11 @@ var reScriptFileName = regexp.MustCompile(`\.[a-z]*sh$`)
 var stdinPyModules = set("code", "asyncio", "IPython", "ptpython", "bpython", "pdb")
 
 // stdinRunners run each line of stdin as a command, or an editor script that can.
-var stdinRunners = set("at", "batch", "ed", "ex", "gdb", "lldb", "dc", "ftp", "sftp", "lftp")
+var stdinRunners = set("at", "batch", "ed", "ex", "gdb", "lldb", "dc", "ftp", "sftp", "lftp", "sqlite3")
 
 // stdinREPLs read code from stdin unless their first word is a script or -c or -m with its value.
-var stdinREPLs = set("ipython", "bpython", "ptpython", "ptipython", "irb", "pry", "ghci", "iex", "gnuplot", "octave", "m4")
+var stdinREPLs = set("ipython", "bpython", "ptpython", "ptipython", "irb", "pry", "ghci", "iex", "gnuplot", "octave", "m4",
+	"R", "Rscript", "pwsh", "powershell", "swift", "osascript", "jshell", "kotlinc")
 
 // replReadsStdin reports whether a stdinREPLs command reads its code from stdin.
 func replReadsStdin(args []string) bool {
