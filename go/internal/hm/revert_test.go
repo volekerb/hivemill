@@ -34,6 +34,7 @@ func TestAutoRevertEndToEnd(t *testing.T) {
 	t.Setenv("GIT_AUTHOR_NAME", "other")
 	t.Setenv("GIT_COMMITTER_NAME", "other")
 	r, s := testRunner(t, "")
+	trustFixtureHome(t, r.Env)
 	tmp := t.TempDir()
 	bare := filepath.Join(tmp, "origin.git")
 	sh(t, tmp, "init", "-q", "--bare", "-b", "main", bare)
@@ -60,7 +61,6 @@ func TestAutoRevertEndToEnd(t *testing.T) {
 		}
 		return 0, "", ""
 	}
-	_ = os.WriteFile(filepath.Join(r.Env.UserHome, ".claude.json"), []byte(`{}`), 0o600)
 	_, _ = s.db.Exec(`UPDATE projects SET repo_path=?, gh_repo='zz/test' WHERE id='www'`, proj)
 	_, _ = s.db.Exec(`INSERT INTO config(key,value) VALUES('noreply_email','1+t@users.noreply.github.com')`)
 	red, _ := json.Marshal(map[string]any{"run": 42, "sha": bad, "url": "", "since": "t"})

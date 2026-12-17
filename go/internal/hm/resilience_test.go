@@ -102,10 +102,13 @@ func TestBackupRetentionAndRestoreDryRun(t *testing.T) {
 // Each side effect runs twice and acts once.
 func TestStepsAreIdempotent(t *testing.T) {
 	r, s := testRunner(t, "")
+	trustFixtureHome(t, r.Env)
 	runs := 0
 	live := map[string]bool{}
 	r.Tools.HC = func(args ...string) (int, string, string) {
 		switch args[0] {
+		case "read":
+			return 0, "Welcome to Claude Code", ""
 		case "run":
 			runs++
 			for i, a := range args {
@@ -133,7 +136,6 @@ func TestStepsAreIdempotent(t *testing.T) {
 	for _, f := range []string{"task-judge.json.in", "task-judge.md"} {
 		_ = os.WriteFile(filepath.Join(r.Env.Home, "roles", "hivemill", f), []byte(`{}`), 0o644)
 	}
-	_ = os.WriteFile(filepath.Join(r.Env.UserHome, ".claude.json"), []byte(`{}`), 0o600)
 	run := &Run{Task: "T-0001", Goal: "G-001", Worktree: t.TempDir(), Base: "main", Model: "claude-sonnet-5-5", Effort: "medium"}
 	l := Launch{Role: "task-judge", Name: "claude-task-judge-t-0001-r1", Cwd: run.Worktree, Model: run.Model, Effort: run.Effort,
 		PromptFile: filepath.Join(r.Env.Home, "roles", "hivemill", "task-judge.md"), Kickoff: "x"}
@@ -172,19 +174,20 @@ func TestStepsAreIdempotent(t *testing.T) {
 
 func TestReconcileResumesALostSessionThenFails(t *testing.T) {
 	r, s := testRunner(t, "")
+	trustFixtureHome(t, r.Env)
 	r.Poll = time.Millisecond
 	_ = os.MkdirAll(filepath.Join(r.Env.Home, "roles", "hivemill"), 0o755)
 	for _, f := range []string{"task.json.in", "task.md"} {
 		_ = os.WriteFile(filepath.Join(r.Env.Home, "roles", "hivemill", f), []byte(`{}`), 0o644)
 	}
-	_ = os.WriteFile(filepath.Join(r.Env.UserHome, ".claude.json"), []byte(`{}`), 0o600)
 	wt := t.TempDir()
 	_ = os.MkdirAll(filepath.Join(wt, ".git"), 0o755)
+	hc := &fakeHC{}
 	r.Tools.HC = func(args ...string) (int, string, string) {
-		if args[0] == "ls" {
-			return 0, `{"terminals": []}`, "" // the session is gone (reboot)
+		if args[0] == "run" {
+			hc.terms = []Terminal{{Name: flagValues(args, "--name")[0], State: "live", Agent: "claude-code", Status: "idle"}}
 		}
-		return 0, "{}", ""
+		return hc.hc(args...)
 	}
 	run := &Run{Task: "T-0001", Goal: "G-001", Agent: "claude-coder-t-0001-a7", State: Working, Round: 1, Worktree: wt, Base: "main",
 		Model: "claude-sonnet-5-5", Effort: "medium"}

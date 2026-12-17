@@ -16,6 +16,7 @@ import (
 func promptRunner(t *testing.T) (*Runner, *Run, *[]string) {
 	t.Helper()
 	r, s := testRunner(t, "")
+	trustFixtureHome(t, r.Env)
 	var sent []string
 	name := "claude-coder-t-0001-a7"
 	started := false
@@ -38,7 +39,6 @@ func promptRunner(t *testing.T) (*Runner, *Run, *[]string) {
 	for _, f := range []string{"task.json.in", "task.md"} {
 		_ = os.WriteFile(filepath.Join(r.Env.Home, "roles", "hivemill", f), []byte(`{}`), 0o644)
 	}
-	_ = os.WriteFile(filepath.Join(r.Env.UserHome, ".claude.json"), []byte(`{}`), 0o600)
 	run := &Run{Task: "T-0001", Goal: "G-001", Worktree: t.TempDir(), Base: "main", Agent: name, State: Working, Round: 1,
 		Model: "claude-sonnet-5-5", Effort: "medium"}
 	if err := s.PutRun(run); err != nil {

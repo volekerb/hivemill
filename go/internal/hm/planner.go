@@ -343,7 +343,7 @@ func (r *Runner) plannerRevive(now time.Time, why string) {
 	if err == nil {
 		err = r.launchedLive(PlannerName)
 	}
-	if err != nil && sid != "" && !errors.Is(err, ErrTrustPrompt) { // one fresh session, never a loop
+	if err != nil && sid != "" && !startupBlocked(err) { // one fresh session, never a loop
 		r.printf("planner: resume of %s failed (%v); starting a new session\n", sid, firstLine(err.Error()))
 		r.Close(PlannerName)
 		if err = r.launchPlanner("", r.plannerKickoff()); err == nil {
