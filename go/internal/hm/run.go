@@ -1220,6 +1220,10 @@ func (r *Runner) gated(run *Run) {
 	case run.LocalCI.blocked(pr.HeadRefOid) && r.ciNone(run.Project): // before the conflict resume: no session is sent back to this head
 		run.Head = pr.HeadRefOid
 		r.holdGateTimeout(run)
+	case pr.Mergeable == "CONFLICTING" && judgeOnly(run): // no session to resolve it: the judge reads the conflict
+		run.Head = pr.HeadRefOid
+		r.ciPolled(run, now)
+		r.evalJudgeConflict(run)
 	case pr.Mergeable == "CONFLICTING":
 		run.History = append(run.History, fmt.Sprintf("round %d: the PR conflicts with %s", run.Round, run.Base))
 		r.resume(run, fmt.Sprintf("Your PR conflicts with %s. Run `git fetch origin && git merge origin/%s`, resolve, re-run the "+
@@ -1276,6 +1280,10 @@ func (r *Runner) gated(run *Run) {
 		case "red":
 			if !none && r.flakyRerun(run, pr.HeadRefOid, rows) {
 				run.MergeHold = "re-running failed jobs that passed on " + run.Base + " in the last 24 h"
+				return
+			}
+			if judgeOnly(run) { // no session to send back: the judge reads the red CI
+				r.evalJudgeRedCI(run, none, failed, rows)
 				return
 			}
 			if run.Machine != "" && machineDown(r.Tools, run.Machine) {

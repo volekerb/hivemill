@@ -187,6 +187,38 @@ func (r *Runner) EvalGate(run *Run) *GateRecord {
 	return rec
 }
 
+// judgeOnly reports a judge-only eval run: it has no task session, so red CI or a conflict goes to the judge.
+func judgeOnly(run *Run) bool { return run.Eval && run.EvalMode == EvalJudgeOnly }
+
+// evalJudgeRedCI starts the judge of a judge-only eval run on a red CI result, with that result in its packet.
+func (r *Runner) evalJudgeRedCI(run *Run, none bool, failed []string, rows []map[string]any) {
+	names := failed
+	if !none {
+		names = make([]string, len(rows))
+		for i, c := range rows {
+			names[i] = checkName(c)
+		}
+	}
+	list := or(strings.Join(names, ", "), "no failed job named")
+	run.CIRounds++
+	_ = r.Log.Emit("ci.red", run, Event{Data: map[string]any{"failed": names, "ci_round": run.CIRounds, "eval": EvalJudgeOnly}})
+	run.History = append(run.History, fmt.Sprintf("round %d: CI red (%s)", run.Round, list))
+	if c := run.LocalCI; none && c != nil {
+		run.CINote = fmt.Sprintf("RED: no PR checks (ci_gate none); the project gate_cmd exited %d on head %.12s (%s)", c.RC, c.Head, list)
+	} else {
+		run.CINote = fmt.Sprintf("RED on head %.12s: failed checks: %s", run.Head, list)
+	}
+	r.evalJudge(run)
+}
+
+// evalJudgeConflict starts the judge of a judge-only eval run whose PR conflicts with its base, with the conflict in
+// its packet. CI may not have run on a conflicting head, so the packet says so.
+func (r *Runner) evalJudgeConflict(run *Run) {
+	run.History = append(run.History, fmt.Sprintf("round %d: the PR conflicts with %s", run.Round, run.Base))
+	run.CINote = fmt.Sprintf("not read: the PR is CONFLICTING with %s on head %.12s, so it cannot merge as it stands", run.Base, run.Head)
+	r.evalJudge(run)
+}
+
 // evalJudge starts the judge of a judge-only eval run once CI has finished, green or red.
 func (r *Runner) evalJudge(run *Run) {
 	if err := r.StartJudge(run); err != nil {
