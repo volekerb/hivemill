@@ -964,31 +964,13 @@ func TestDownloadExpansionPerCommand(t *testing.T) {
 		long := "/" + strings.Repeat("x", 300<<10)
 		c.allowed("curl --output-dir /tmp/d -o '"+long+"' https://h/a", "coder", "/tmp")
 		c.blocked("curl --output-dir /tmp/d --output-dir /tmp/e --output-dir /tmp/f --output-dir /tmp/g -o '"+long+"' https://h/a", "coder", "/tmp")
-		// over the budget, the substitution names stay for the scan of text that may never run
-		a := &Analyzer{Role: "coder"}
-		words := []string{"--output-dir", "a", "--output-dir", "b", "--output-dir", "c", "-o", "$(echo ~/.bashrc)", "-O", "https://h/" + group(400, "b")}
-		has := func(raw []string, s string) bool {
-			for _, r := range raw {
-				if strings.Contains(r, s) {
-					return true
-				}
-			}
-			return false
+		// over the budget the joins are not built, and the scan of text with a substitution refuses
+		raw, v := (&Analyzer{Role: "coder"}).downloadTargets("curl", []string{"--output-dir", "a", "--output-dir", "b", "--output-dir", "c", "-O", "https://h/" + group(400, "b")}, stdinChannel{})
+		if v != downloadTooManyJoins || raw != nil {
+			t.Errorf("over the budget: %v, %d targets", v, len(raw))
 		}
-		raw, v := a.downloadTargets("curl", words, stdinChannel{})
-		if v != downloadTooMany || len(raw) > 4 || !has(raw, "a/$(echo ~/.bashrc)") {
-			t.Errorf("over the budget: %v, %q", v, raw)
-		}
-		words = []string{"-O", "https://h/" + group(400, "b"), "--output-dir", "/tmp/a", "--output-dir", "/tmp/b", "--output-dir", "$(echo ~)/.config/git"}
-		raw, v = a.downloadTargets("curl", words, stdinChannel{})
-		if v != downloadTooMany || len(raw) > 4 || !has(raw, "$(echo ~)/.config/git/a") {
-			t.Errorf("over the budget, a directory from a substitution: %v, %q", v, raw)
-		}
-		words = []string{"--output-dir", "a", "--output-dir", "b", "--output-dir", "$(echo ~)", "-o", "x", "-o", ".bashrc", "-O", "https://h/" + group(400, "b")}
-		raw, v = a.downloadTargets("curl", words, stdinChannel{})
-		if v != downloadTooMany || !has(raw, "$(echo ~)/.bashrc") {
-			t.Errorf("over the budget, a plain dot-name after a directory from a substitution: %v, %q", v, raw)
-		}
+		c.blocked("curl -O 'https://h/"+group(400, "b")+"' --output-dir /tmp/a --output-dir /tmp/b --output-dir $(echo ~)/.config/git", "coder", "/tmp")
+		c.allowed("curl -O 'https://h/"+group(400, "b")+"' --output-dir /tmp/a --output-dir $(echo /tmp/b)", "coder", "/tmp")
 	})
 
 	t.Run("per command", func(t *testing.T) {

@@ -1977,9 +1977,10 @@ var (
 type downloadVerdict int
 
 const (
-	downloadRead    downloadVerdict = iota // all targets are listed
-	downloadUnread                         // a name from curl variables, or stdin settings that name a protected file
-	downloadTooMany                        // the URLs and names stand for more file names than curlGlobMax, or expandBytes in all
+	downloadRead         downloadVerdict = iota // all targets are listed
+	downloadUnread                              // a name from curl variables, or stdin settings that name a protected file
+	downloadTooMany                             // the URLs and names stand for more file names than curlGlobMax, or expandBytes in all
+	downloadTooManyJoins                        // downloadTooMany from the output directories: no target is listed (T-2536)
 )
 
 // downloadTargets lists the paths a curl or wget command writes, as far as its words tell. With downloadUnread there are
@@ -2133,22 +2134,8 @@ func (a *Analyzer) downloadTargets(name string, args []string, stdin stdinChanne
 			joinBytes += (len(outs)+1)*(len(expand(d))+2) + namesBytes
 		}
 	}
-	if !budget.take(joinN, joinBytes) { // too many to check: refuse, keeping what the substitution scan reads
-		verdict = downloadTooMany // the first directory, each one built by a substitution, those names and one plain name
-		keepDirs, keep, plain := dirs[:1], []string(nil), false
-		for _, d := range dirs[1:] {
-			if strings.ContainsAny(d, "$`") {
-				keepDirs = append(keepDirs, d)
-			}
-		}
-		for _, f := range outs {
-			if strings.ContainsAny(f, "$`") || strings.HasPrefix(f, ".") || PersistCode(f) { // a name that may spell a protected one after a directory
-				keep = append(keep, f)
-			} else if !plain {
-				keep, plain = append(keep, f), true
-			}
-		}
-		dirs, outs = keepDirs, keep
+	if !budget.take(joinN, joinBytes) { // too many to check: refuse without building the joins
+		return nil, downloadTooManyJoins
 	}
 	for _, d := range dirs {
 		if byURL {
@@ -2275,7 +2262,12 @@ func (a *Analyzer) substDownloadsBlock(name string) error {
 	var err error
 	for _, words := range cmds {
 		// this text may never run, so only its names count: a command that runs had its verdict in persistDownload
-		raw, _ := a.downloadTargets(name, words, stdinChannel{})
+		raw, v := a.downloadTargets(name, words, stdinChannel{})
+		if v == downloadTooManyJoins { // its names were not built: too many to check, so refuse (T-2536)
+			err = blockf("`" + name + "` in text with a substitution, with URLs, names or output directories that expand past " +
+				"the limit of names to check against the protected config/init files; split the download into smaller ones")
+			break
+		}
 		for _, t := range raw { // a substitution that spells a protected name, also together with the text around it
 			if hasSubst(t) && (PersistCode(t) || PersistCode(strings.NewReplacer(")", "", "`", "").Replace(t))) {
 				err = blockf("`" + name + "` downloading onto a path built by a substitution that names a protected config/init file: " + persistWhy)
@@ -2634,7 +2626,7 @@ func (a *Analyzer) persistDownload(name string, args []string, stdin stdinChanne
 	}
 	targets, verdict := a.downloadTargets(name, a.splitVars(args), stdin)
 	switch verdict {
-	case downloadTooMany:
+	case downloadTooMany, downloadTooManyJoins:
 		return blockf("`" + name + "` with URLs or names that expand to more than " + strconv.Itoa(curlGlobMax) + " file names, or " +
 			strconv.Itoa(expandBytes>>20) + " MiB of them, in one command, too many to check against the protected config/init " +
 			"files; split the download into smaller ones")
