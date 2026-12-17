@@ -1910,6 +1910,7 @@ func (r *Runner) mergeNow(run *Run, sha string, t3 bool) {
 	switch {
 	case err == nil && pr.State == "MERGED": // gh can also fail after the merge, on the branch delete
 		setMergeNote(al, mergeNoteMerged, sha)
+		al.Close() // the merge call is over: a waiting answer need not wait out the bookkeeping too
 		r.finish(run, pr)
 	case rc != 0:
 		if err == nil {

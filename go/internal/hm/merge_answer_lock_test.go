@@ -179,14 +179,25 @@ func TestMergeAnswerLockLimits(t *testing.T) {
 			_ = cmd.Process.Kill()
 			t.Fatalf("helper: %q %v", line, err)
 		}
-		_ = cmd.Process.Signal(syscall.SIGKILL) // crashes in the merge call
-		_ = cmd.Wait()
 		id := c.openOther(t, c.run.Task)
 		var out bytes.Buffer
-		c.r.Out, c.r.AnswerWait = &out, 10*time.Second
+		c.r.Out, c.r.AnswerWait = &out, time.Minute
+		answerErr := make(chan error, 1)
+		go func() { answerErr <- c.r.closeAsk(id, true, lockNo, "owner", "") }()
+		time.Sleep(200 * time.Millisecond) // the answer waits for the merge call
+		if answered(t, c.s, id) {
+			t.Fatal("the answer did not wait for the live holder")
+		}
+		_ = cmd.Process.Signal(syscall.SIGKILL) // the holder crashes in the merge call
+		_ = cmd.Wait()
 		start := time.Now()
-		if err := c.r.closeAsk(id, true, lockNo, "owner", ""); err != nil {
-			t.Fatal(err)
+		select {
+		case err := <-answerErr:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("the dead holder still blocks the answer")
 		}
 		if d := time.Since(start); d > 5*time.Second || !answered(t, c.s, id) {
 			t.Fatalf("the answer waited %s for a dead holder (answered %v)", d, answered(t, c.s, id))
@@ -197,6 +208,23 @@ func TestMergeAnswerLockLimits(t *testing.T) {
 		c.r.mergeNow(c.run, c.run.Head, true) // the runner takes the lock again: the answer holds the run
 		putRuns(t, c.s, c.run)
 		c.overruled(t, id)
+	})
+
+	t.Run("a note left by an older merge call reports nothing", func(t *testing.T) {
+		t.Parallel()
+		c := judgeHold(t, "owner")
+		for _, note := range []string{mergeNoteMerged, mergeNoteCalling} {
+			holdAnswerLock(t, c.r, c.run.Task, note).Close()
+			id := c.openOther(t, c.run.Task)
+			var out bytes.Buffer
+			c.r.Out = &out
+			if err := c.r.closeAsk(id, true, lockNo, "owner", ""); err != nil {
+				t.Fatal(err)
+			}
+			if !answered(t, c.s, id) || out.Len() != 0 {
+				t.Fatalf("note %s: answered %v, output %q", note, answered(t, c.s, id), out.String())
+			}
+		}
 	})
 
 	t.Run("answers on other tasks do not wait", func(t *testing.T) {

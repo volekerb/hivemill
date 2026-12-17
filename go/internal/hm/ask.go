@@ -70,6 +70,8 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 		by = "director"
 	}
 	via, spend, scoped := "", "", ""
+	var held *answerHold
+	var err error
 	if answered && by == BossName && r.OwnerWords != "" {
 		// the boss records an owner decision: the owner's exact words, checked against what the owner typed in the boss
 		// pane (AcceptOwnerWords), go first in the answer
@@ -86,6 +88,11 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 		// question never merges another PR. One message settles each open question it covers once (BindOwnerAnswer):
 		// "approve all" every question open when it was said, "approve 12 and 13" those two, a bare "approved" one.
 		if approves(text) {
+			// the answer lock first: waiting for a merge call of the task must not hold the owner-merge lock
+			if held, err = r.holdAnswer(id); err != nil {
+				return err
+			}
+			defer held.release()
 			one := r.lock("owner-merge", false) // the list of used messages has one writer at a time
 			if one == nil {
 				return fmt.Errorf("%w: an owner merge is running; run it again", ErrRefused)
@@ -104,7 +111,7 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 		}
 		by, via, text = "owner", BossName, OwnerViaBoss(r.OwnerWords, text)
 	}
-	if err := r.closeAsk(id, answered, text, by, via); err != nil {
+	if err := r.closeAskHeld(id, answered, text, by, via, "", held); err != nil {
 		return err
 	}
 	// the question it settled first ("TS SHA #N", as AnswerAction records a proposal), then the message itself, so no
@@ -181,6 +188,11 @@ func (r *Runner) closeAsk(id int64, answered bool, text, by, via string) error {
 
 // closeAskAt is closeAsk with the judged head the answerer saw ("" for none: the head at answer time is recorded).
 func (r *Runner) closeAskAt(id int64, answered bool, text, by, via, seen string) error {
+	return r.closeAskHeld(id, answered, text, by, via, seen, nil)
+}
+
+// closeAskHeld is closeAskAt with the answer lock already taken (holdAnswer); nil takes it here for an answer.
+func (r *Runner) closeAskHeld(id int64, answered bool, text, by, via, seen string, held *answerHold) error {
 	s, err := r.sq()
 	if err != nil {
 		return err
@@ -200,24 +212,23 @@ func (r *Runner) closeAskAt(id int64, answered bool, text, by, via, seen string)
 	}
 	var before *Ask
 	if answered {
-		before, _ = s.Ask(id)
+		if before, err = s.Ask(id); err != nil { // its task names the answer lock: no lock, no answer
+			return err
+		}
 		if why := r.manualRewriteRefusal(s, before, text); why != "" {
 			return fmt.Errorf("%w: %s", ErrRefused, why)
 		}
 	}
-	note, l := "", (*runnerLock)(nil)
-	if before != nil && before.Task != "" { // no answer lands between the last look and the merge call (mergeNow)
-		l, note = r.answerLock(before.Task)
+	if held == nil && before != nil { // no answer lands between the last look and the merge call (mergeNow)
+		held = r.answerLock(before.Task)
 	}
 	err = s.CloseAskAt(id, status, strings.TrimSpace(text), by, seen)
-	if l != nil {
-		l.Close() // the merge call may go on: the answer is recorded
-	}
+	held.release() // the merge call may go on: the answer is recorded
 	if err != nil {
 		return err
 	}
-	if note != "" && !approves(text) {
-		r.reportMerge(before.Task, note)
+	if answered && !approves(text) {
+		r.reportMerge(held)
 	}
 	if before != nil && strings.HasPrefix(before.Ref, manualRefPrefix) && manualRewrite(text) { // the owner sends the task back to draft
 		if err := r.rewriteManual(s, before); err != nil {
@@ -251,14 +262,45 @@ func (r *Runner) closeAskAt(id int64, answered bool, text, by, via, seen string)
 	return nil
 }
 
-// answerLock takes the answer lock of task, waiting at most AnswerWait for a merge call of the task to end. It returns
-// the lock (nil when it was not taken: the answer is recorded anyway, never lost) and the merge note: what the last
-// merge call did, mergeNoteCalling when the wait ran out.
-func (r *Runner) answerLock(task string) (*runnerLock, string) {
+// answerHold is the answer lock of a task taken for one answer.
+type answerHold struct {
+	task   string
+	l      *runnerLock // nil: not taken (no task, no lock file, or the wait ran out); the answer is recorded anyway
+	note   string      // the merge note found under the lock, mergeNoteCalling when the wait ran out
+	waited bool        // a merge call of the task held the lock when the answer came
+}
+
+func (h *answerHold) release() {
+	if h != nil && h.l != nil {
+		h.l.Close()
+	}
+}
+
+// holdAnswer takes the answer lock for an answer to question id (nil when it has no task). A failed lookup refuses
+// the answer: recorded without the lock, it could land unseen between the last look and the merge call.
+func (r *Runner) holdAnswer(id int64) (*answerHold, error) {
+	s, err := r.sq()
+	if err != nil {
+		return nil, err
+	}
+	a, err := s.Ask(id)
+	if err != nil || a == nil {
+		return nil, err
+	}
+	return r.answerLock(a.Task), nil
+}
+
+// answerLock takes the answer lock of task, waiting at most AnswerWait for a merge call of the task to end. The answer
+// is never lost: when the wait runs out, or there is no lock file at all, it is recorded without the lock.
+func (r *Runner) answerLock(task string) *answerHold {
+	if task == "" {
+		return nil
+	}
 	wait := r.AnswerWait
 	if wait <= 0 {
 		wait = 2 * time.Minute
 	}
+	h := &answerHold{task: task}
 	end := time.Now().Add(wait)
 	for {
 		l, err := r.lockErr(answerLockName(task), false)
@@ -266,22 +308,27 @@ func (r *Runner) answerLock(task string) (*runnerLock, string) {
 		case err == nil:
 			b := make([]byte, 64)
 			n, _ := l.ReadAt(b, 0)
-			note, _, _ := strings.Cut(string(b[:n]), " ")
-			return l, note
+			h.l, h.note = l, strings.SplitN(string(b[:n]), " ", 2)[0]
+			return h
 		case !errors.Is(err, errLockBusy):
-			return nil, "" // no lock file at all: no merge call can hold it either
+			return h // no lock file: no merge call can hold it either
 		case !time.Now().Before(end):
-			return nil, mergeNoteCalling
+			h.note = mergeNoteCalling
+			return h
 		}
+		h.waited = true
 		time.Sleep(25 * time.Millisecond)
 	}
 }
 
-// reportMerge says in one line that the PR of task was merged, or may have been, before an answer that does not
-// approve was recorded.
-func (r *Runner) reportMerge(task, note string) {
+// reportMerge says in one line that the PR of the task was merged, or may have been, by the merge call that the answer
+// waited for, before an answer that does not approve was recorded. A note left by an older merge call says nothing.
+func (r *Runner) reportMerge(h *answerHold) {
+	if h == nil || !h.waited {
+		return
+	}
 	how := ""
-	switch note {
+	switch h.note {
 	case mergeNoteMerged:
 		how = "was merged"
 	case mergeNoteCalling:
@@ -290,10 +337,10 @@ func (r *Runner) reportMerge(task, note string) {
 		return
 	}
 	pr := ""
-	if run, err := r.Store.Run(task); err == nil && run != nil && run.PRURL != "" {
+	if run, err := r.Store.Run(h.task); err == nil && run != nil && run.PRURL != "" {
 		pr = " " + run.PRURL
 	}
-	r.printf("%s: the PR%s %s before this answer was recorded; the answer does not undo a merge\n", task, pr, how)
+	r.printf("%s: the PR%s %s before this answer was recorded; the answer does not undo a merge\n", h.task, pr, how)
 }
 
 // AskLine is one question as `ask list` prints it.
