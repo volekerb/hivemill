@@ -817,7 +817,16 @@ func (pt *publicText) gh(a []string) error {
 			repo = x[2:]
 		}
 	}
-	pos := ghReading(a)
+	for _, pos := range ghReadings(a) {
+		if err := pt.ghReading(a, repo, pos); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ghReading checks one positional reading of a gh command (see ghReadings).
+func (pt *publicText) ghReading(a []string, repo string, pos []string) error {
 	if len(pos) < 2 && !(len(pos) > 0 && pos[0] == "api") {
 		return nil
 	}

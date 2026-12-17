@@ -51,6 +51,8 @@ func TestFrozenRepoGhGlobalFlags(t *testing.T) {
 		"gh --hostname h api repos/acme/old/issues -f title=x",
 		"gh --color never api repos/acme/old/issues -f title=x",
 		"gh --hostname api -R acme/old pr create --title x",
+		"gh -Racme/new api -H pr -q create repos/acme/old/issues -f title=x",
+		"gh --color never api -H issue -q create repos/acme/old/issues -X POST",
 	} {
 		if err := Check(c, cwd, "coder", false); !isPublicBlock(err) || !strings.Contains(err.Error(), "frozen") {
 			t.Errorf("%q: %v, want the frozen-repo refusal", c, err)
