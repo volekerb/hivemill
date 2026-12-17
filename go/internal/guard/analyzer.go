@@ -341,6 +341,7 @@ func (a *Analyzer) script(text string, depth int) error {
 	if err != nil {
 		return err
 	}
+	toks = splitCloseRedirect(toks, pwords)
 	subs, err := ExtractSubs(text)
 	if err != nil {
 		return err

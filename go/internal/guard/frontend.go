@@ -716,8 +716,12 @@ func arithClose(cmd string, i int) int {
 	depth := 0
 	for j := i; j < len(cmd); j++ {
 		switch cmd[j] {
-		case '\n', '\'', '"', '`', '\\', '$':
+		case '\n', '\'', '"', '`', '\\':
 			return -1
+		case '$': // a bare $x is fine; a $( substitution may hold its own quotes and parens
+			if j+1 < len(cmd) && cmd[j+1] == '(' {
+				return -1
+			}
 		case '(':
 			depth++
 		case ')':
