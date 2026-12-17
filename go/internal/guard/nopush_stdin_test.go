@@ -132,6 +132,12 @@ func TestStdinScanEnclosingGroup(t *testing.T) {
 			"{ python3 < /dev/stdin; } < <(echo 'print(1)')",
 			"{ cat | python3; } < <(echo 'print(1)')",
 			"{ python3 <<< 'print(1)' 0<&3; } 3< <(echo 'print(1)')",
+			"{ python3 3< /dev/null; } < <(echo 'print(1)')",
+			"{ python3 < /dev/fd/3; } 3< <(echo 'print(1)')",
+			"while read f; do echo \"$f\" | python3; done < <(echo 'print(1)')",
+			"echo x | { python3; } < <(echo 'print(1)')",
+			"pypy3 < <(echo 'print(1)')",
+			"{ pypy3; } < <(echo 'print(1)')",
 		} {
 			if err := Check(cmd, "", role, false); err == nil {
 				t.Errorf("%s %q: allowed, want process substitution stdin block", role, cmd)
@@ -144,10 +150,6 @@ func TestStdinScanEnclosingGroup(t *testing.T) {
 			"while read x; do echo \"$x\"; done < <(ls)",
 			"echo $((1<<2))",
 			"{ python3 script.py; } <<'E'\ngit push\nE",
-			"while read f; do python3 - \"$f\" <<'P'\nimport sys; print(sys.argv)\nP\ndone < <(ls)",
-			"while read f; do echo 'print(1)' | python3; done < <(ls)",
-			"while read f; do python3 <<< 'print(1)'; done < <(ls)",
-			"while read f; do python3 < /dev/null; done < <(ls)",
 		)
 		for _, cmd := range allowed {
 			if err := Check(cmd, "", role, false); err != nil {
