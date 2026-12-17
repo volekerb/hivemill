@@ -53,6 +53,8 @@ type Runner struct {
 	Poll       time.Duration
 	// ReadyWait bounds the wait for a new session's TUI (0 = 90 s).
 	ReadyWait time.Duration
+	// AnswerWait bounds how long recording an answer waits for a running merge call of its task (0 = 2 min).
+	AnswerWait time.Duration
 	// OwnerWords is the owner's quote a boss command carries (--owner-words), checked by AcceptOwnerWords: with it the
 	// command acts with the owner's authority. OwnerWordsSHA is the sha256 of the prompt it was found in.
 	OwnerWords, OwnerWordsSHA string
