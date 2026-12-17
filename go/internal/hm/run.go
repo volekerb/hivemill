@@ -1269,7 +1269,11 @@ func (r *Runner) gated(run *Run) {
 		if none {
 			if err := r.localCI(run, pr.HeadRefOid); err != nil {
 				if conflictDue { // no gate_cmd result yet: the judge reads the conflict, and the job ends once it starts
-					r.evalJudgeConflict(run, fmt.Sprintf("local CI pending after %d s (ci_timeout_s)", limit))
+					state := fmt.Sprintf("local CI pending after %d s (ci_timeout_s)", limit)
+					if !errors.Is(err, errLocalCIRunning) {
+						state = fmt.Sprintf("local CI has no result after %d s (ci_timeout_s): %s", limit, err)
+					}
+					r.evalJudgeConflict(run, state)
 					if run.State != Gated {
 						r.dropLocalCIJob(run.Task, pr.HeadRefOid)
 					}
