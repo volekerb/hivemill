@@ -884,6 +884,7 @@ func (pt *publicText) ghReading(a []string, repo string, pos []string) error {
 func (pt *publicText) ghAPI(a []string, repo string) error {
 	method, endpoint := "", ""
 	haveEndpoint, seenAPI := false, false
+	plain, havePlain := "", false
 	var texts, files []string
 	for j := 0; j < len(a); j++ {
 		x := a[j]
@@ -921,14 +922,28 @@ func (pt *publicText) ghAPI(a []string, repo string) error {
 			j++
 		case x == "api" && !seenAPI:
 			seenAPI = true // the endpoint follows the verb, never a global flag value before it (T-2497)
-		case !strings.HasPrefix(x, "-") && x != "api" && seenAPI && !haveEndpoint:
-			endpoint, haveEndpoint = x, true
+		case !strings.HasPrefix(x, "-") && x != "api":
+			if !havePlain {
+				plain, havePlain = x, true // the reading before T-2497: the first positional that is not api
+			}
+			if seenAPI && !haveEndpoint {
+				endpoint, haveEndpoint = x, true
+			}
 		}
 	}
 	hasBody := len(texts) > 0 || len(files) > 0
 	if !(hasBody || method == "POST" || method == "PATCH" || method == "PUT" || method == "DELETE") || method == "GET" {
 		return nil
 	}
+	// both endpoint readings are checked, so an api token taken as a flag value cannot hide the endpoint (T-2497)
+	if err := pt.ghAPIEndpoint(endpoint, repo, texts, files); err != nil || plain == endpoint {
+		return err
+	}
+	return pt.ghAPIEndpoint(plain, repo, texts, files)
+}
+
+// ghAPIEndpoint is the rest of PublicText.gh_api for one reading of the endpoint.
+func (pt *publicText) ghAPIEndpoint(endpoint, repo string, texts, files []string) error {
 	m := rePTRepos.FindStringSubmatch(endpoint)
 	slug := ""
 	switch {
