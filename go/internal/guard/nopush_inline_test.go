@@ -294,3 +294,76 @@ func TestInlineGhAPIMethodSameCall(t *testing.T) {
 		}
 	}
 }
+
+// T-2522: inlineCodeInterp knows versioned interpreter names (and pypy, jruby), on the direct, wrapped and stdin
+// paths; names that only start like an interpreter, and versioned interpreters running harmless code, stay allowed.
+func TestInlineInterpVersionedNames(t *testing.T) {
+	clearTermsEnv(t)
+	refused := []string{
+		`perl5.36 -e 'system("git","push")'`,
+		`perl5 -E 'system("git push")'`,
+		`ruby3.2 -e 'system("git push")'`,
+		"node18 -e '" + inlNodePs + "'",
+		"node20.11 --eval='" + inlNodePs + "'",
+		"nodejs18 -e '" + inlNodePs + "'",
+		"pypy3 -c '" + inlPyPush + "'",
+		"pypy3.10 -c '" + inlPyPost + "'",
+		`jruby -e 'system("git push")'`,
+		`ruby3.2 -e 'system("gh pr merge 1")'`,
+		`uv run perl5.36 -e 'system("git","push")'`,
+		`uv run ruby3.2 -e 'system("git push")'`,
+		`bash -c "perl5.36 -e 'system(q(git push))'"`,
+		`env node18 -e 'require("child_process").execSync("git push")'`,
+		"perl5.36 <<'EOF'\nsystem('git push');\nEOF",
+		`echo 'system("git push")' | ruby3.2`,
+	}
+	allowed := []string{
+		`perl5.36 -e 'print 1'`,
+		`ruby3.2 -e 'puts 1'`,
+		`node18 -e 'console.log(1)'`,
+		`pypy3 -c 'import json'`,
+		`perldoc -f system`, // starts like perl, is not an interpreter
+		`rubocop --version`, // starts like ruby
+		`nodemon --version`, // starts like node
+		`python3.11 -c 'print("git status")'`,
+		`echo 'git push' | pypy3 -c 'import sys; print(len(sys.stdin.read()))'`, // stdin is data, not the program
+		`echo 'system("git push")' | jruby -e 'puts STDIN.read.size'`,
+	}
+	for _, role := range []string{"qa", "reviewer", "pm", "staff-engineer", "scout", "evaluator"} {
+		for _, cmd := range refused {
+			if exitOf(Check(cmd, t.TempDir(), role, false)) != 2 {
+				t.Errorf("%s: %q not refused", role, cmd)
+			}
+		}
+		for _, cmd := range allowed {
+			if err := Check(cmd, t.TempDir(), role, false); err != nil {
+				t.Errorf("%s: %q refused: %v", role, cmd, err)
+			}
+		}
+	}
+	for _, role := range []string{"coder", "cleaner", "judge"} { // the no-push scan stays limited to no-push roles
+		if err := Check(`perl5.36 -e 'system("gh pr view 1")'`, t.TempDir(), role, false); err != nil {
+			t.Errorf("%s: versioned interpreter refused: %v", role, err)
+		}
+	}
+	// tightening only: every name inlineCodeInterp accepted before T-2522 is still accepted
+	old := func(name string) bool {
+		switch strings.TrimSuffix(name, "\n") {
+		case "php", "lua", "deno", "bun":
+			return false
+		}
+		return interpreterFull(name)
+	}
+	for _, n := range []string{"python", "python3", "python3.11", "python\u0663", "perl", "ruby", "node", "nodejs",
+		"perl\n", "python3\n", "nodejs\n", "php", "lua", "deno", "bun", "perldoc", "nodemon"} {
+		if old(n) && !inlineCodeInterp(n) {
+			t.Errorf("inlineCodeInterp(%q) narrowed", n)
+		}
+	}
+	for n, want := range map[string]bool{"perl5.36": true, "ruby3.2": true, "node18": true, "nodejs18": true,
+		"pypy3": true, "jruby": true, "perldoc": false, "rubocop": false, "nodemon": false, "php8.2": false, "perl-5": false} {
+		if got := inlineCodeInterp(n); got != want {
+			t.Errorf("inlineCodeInterp(%q) = %v, want %v", n, got, want)
+		}
+	}
+}
