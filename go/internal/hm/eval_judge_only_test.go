@@ -122,12 +122,22 @@ func TestEvalJudgeOnlyConflict(t *testing.T) {
 	if g.run.State != Working || len(g.run.Judges) != 0 || len(g.sent) != 1 {
 		t.Fatalf("full eval: state %s, judges %v, prompts %q", g.run.State, g.run.Judges, g.sent)
 	}
-	// a head pushed after the eval gate is never judged
-	h := newJudgeOnlyFake(t, "none", true)
-	h.mergeable, h.prHead = "CONFLICTING", headC
-	h.r.gated(h.run)
-	if len(h.run.Judges) != 0 || len(h.sent) != 0 || !strings.Contains(h.run.FailReason, "head moved") {
-		t.Fatalf("moved head: state %s (%s), judges %v, prompts %q", h.run.State, h.run.FailReason, h.run.Judges, h.sent)
+	// a head pushed after the eval gate is never judged, conflicting or green
+	for _, mergeable := range []string{"CONFLICTING", "MERGEABLE"} {
+		h := newJudgeOnlyFake(t, "none", true)
+		h.mergeable, h.prHead = mergeable, headC
+		h.r.gated(h.run)
+		if len(h.run.Judges) != 0 || len(h.sent) != 0 || !strings.Contains(h.run.FailReason, "head moved") {
+			t.Fatalf("moved head, %s: state %s (%s), judges %v, prompts %q", mergeable, h.run.State, h.run.FailReason, h.run.Judges, h.sent)
+		}
+	}
+	// checks still running on a conflicting head: the judge waits for their result
+	w := newJudgeOnlyFake(t, "pr", true)
+	w.mergeable = "CONFLICTING"
+	w.checks = `[{"__typename":"CheckRun","name":"unit","status":"IN_PROGRESS","conclusion":""}]`
+	w.r.gated(w.run)
+	if w.run.State != Gated || len(w.run.Judges) != 0 || len(w.sent) != 0 || w.run.MergeHold == "" {
+		t.Fatalf("running checks: state %s, hold %q, judges %v, prompts %q", w.run.State, w.run.MergeHold, w.run.Judges, w.sent)
 	}
 }
 

@@ -224,17 +224,20 @@ func (r *Runner) evalJudgeConflict(run *Run, ci string) {
 	r.evalJudge(run)
 }
 
-// conflictCI says what CI reports on head without starting anything: a conflicting head may never get a CI run.
-func (r *Runner) conflictCI(run *Run, head string, checks []map[string]any) string {
+// conflictCI says what CI reports on head without starting anything: a conflicting head may never get a CI run. wait
+// is true while PR checks on head still run, so the judge reads their result.
+func (r *Runner) conflictCI(run *Run, head string, checks []map[string]any) (ci string, wait bool) {
 	none, err := r.ciMode(run.Project)
 	switch {
 	case err != nil:
-		return "not read: " + firstLine(err.Error())
+		return "not read: " + firstLine(err.Error()), false
 	case none && (run.LocalCI == nil || run.LocalCI.Head != head):
-		return "not run on this head (ci_gate none)"
+		return "not run on this head (ci_gate none)", false
 	case none:
 		verdict, failed := run.LocalCI.verdict(head)
-		return strings.TrimSpace(verdict + " (ci_gate none) " + strings.Join(failed, ", "))
+		return strings.TrimSpace(verdict + " (ci_gate none) " + strings.Join(failed, ", ")), false
+	case len(checks) == 0:
+		return "no PR checks ran on this head", false
 	}
 	verdict, rows := ciRows(checks)
 	if verdict == "red" {
@@ -242,9 +245,9 @@ func (r *Runner) conflictCI(run *Run, head string, checks []map[string]any) stri
 		for i, c := range rows {
 			names[i] = checkName(c)
 		}
-		return "red, failed checks: " + strings.Join(names, ", ")
+		return "red, failed checks: " + strings.Join(names, ", "), false
 	}
-	return verdict
+	return verdict, verdict == "pending"
 }
 
 // evalHeadMoved fails a judge-only eval run whose PR head is not the head its eval gate passed: the gate record and
