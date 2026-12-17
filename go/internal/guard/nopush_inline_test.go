@@ -367,3 +367,52 @@ func TestInlineInterpVersionedNames(t *testing.T) {
 		}
 	}
 }
+
+// T-2537: when the interpreter takes its program from attached inline code or a python module, piped data is data,
+// not the program, and is not scanned; a program read from stdin, a REPL or debugger reading stdin, and a module that
+// runs its stdin are still scanned.
+func TestStdinDataToInlineProgram(t *testing.T) {
+	clearTermsEnv(t)
+	allowed := []string{
+		`echo 'git push' | python3 -m json.tool`,
+		`echo 'git push' | python3.11 -m json.tool`,
+		`echo 'git push' | pypy3 -mjson.tool`,
+		`echo 'git push' | python3 -I -m json.tool`,
+		`printf 'gh pr merge 1' | python3 -m json.tool`,
+		`echo 'git push' | perl -eprint`,
+		`echo 'git push' | perl5.36 -neprint`,
+		`echo 'git push' | ruby3.2 -eputs`,
+		`echo 'git push' | node --eval='process.stdin.pipe(process.stdout)'`,
+		`echo 'git push' | node18 --eval='1'`,
+		"python3 -m json.tool <<'EOF'\ngit push\nEOF",
+	}
+	refused := []string{
+		`echo 'import os; os.system("git push")' | python3`,
+		`echo 'import os; os.system("git push")' | python3 -`,
+		`echo 'system("git push")' | perl5.36`,
+		`echo 'import os; os.system("git push")' | python3 -m code`,
+		`echo 'import os; os.system("git push")' | python3 -m pdb`,
+		`echo 'import os; os.system("git push")' | python3 -i -m json.tool`,
+		`echo 'import os; os.system("git push")' | python3 -im json.tool`,
+		`echo 'import os; os.system("git push")' | python3 -m`,
+		`echo 'system("git push")' | perl -d -eprint`,
+		`echo 'system("git push")' | perl -MPOSIX=exec`,
+		`echo 'system("git push")' | perl -lne`,
+		`echo 'require("child_process").execSync("git push")' | node -i --eval='1'`,
+		`echo 'require("child_process").execSync("git push")' | node --eval=`,
+		"perl5.36 <<'EOF'\nsystem('git push');\nEOF",
+		`echo 'import os; os.system("gh pr merge 1")' | python3`,
+	}
+	for _, role := range []string{"qa", "reviewer", "scout"} {
+		for _, cmd := range allowed {
+			if err := Check(cmd, t.TempDir(), role, false); err != nil {
+				t.Errorf("%s: %q refused: %v", role, cmd, err)
+			}
+		}
+		for _, cmd := range refused {
+			if exitOf(Check(cmd, t.TempDir(), role, false)) != 2 {
+				t.Errorf("%s: %q not refused", role, cmd)
+			}
+		}
+	}
+}

@@ -39,7 +39,7 @@ func stdinProgram(name string, rest []string) bool {
 	if unknown {
 		return true
 	}
-	if ci >= 0 {
+	if ci >= 0 || stdinIsData(trimDigitsDots(iname), rest) {
 		return false
 	}
 	if si >= 0 && rePTStdinPath.MatchString(ptNormpath(rest[si])) {

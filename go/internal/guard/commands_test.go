@@ -797,3 +797,38 @@ func TestPytestFullSuiteRule(t *testing.T) {
 		}
 	}
 }
+
+// T-2537: loose hands the wrapper stdin only to the command word a known option model names, so a later argument that
+// looks like an interpreter (a grep pattern) no longer gets it; an interpreter that reads its program from the wrapper
+// stdin is still scanned and refused, and with no option model every candidate keeps the stdin.
+func TestLooseStdinForwardedOnce(t *testing.T) {
+	clearTermsEnv(t)
+	allowed := []string{
+		`echo 'git push' | env grep perl5.36`,
+		`echo 'git push' | env grep python3`,
+		`echo 'git push' | nohup grep perl`,
+		`echo 'git push' | timeout 5 grep ruby3.2`,
+		`echo 'git push' | env FOO=1 grep -i node18`,
+		"env grep perl <<'EOF'\ngit push\nEOF",
+	}
+	refused := []string{
+		`echo 'system("git push")' | env perl5.36`,
+		`echo 'import os; os.system("git push")' | env python3`,
+		`echo 'system("git push")' | nohup perl`,
+		`echo 'system("git push")' | timeout 5 ruby3.2`,
+		"env perl5.36 <<'EOF'\nsystem('git push');\nEOF",
+		`echo 'system("git push")' | env --weird grep perl5.36`, // no option model: every candidate keeps the stdin
+	}
+	for _, role := range []string{"qa", "reviewer", "scout"} {
+		for _, cmd := range allowed {
+			if err := Check(cmd, t.TempDir(), role, false); err != nil {
+				t.Errorf("%s: %q refused: %v", role, cmd, err)
+			}
+		}
+		for _, cmd := range refused {
+			if exitOf(Check(cmd, t.TempDir(), role, false)) != 2 {
+				t.Errorf("%s: %q not refused", role, cmd)
+			}
+		}
+	}
+}

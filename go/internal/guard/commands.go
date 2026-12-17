@@ -1187,7 +1187,14 @@ func (a *Analyzer) loose(rest []string, depth int, envAssigns []string, stdin *s
 				env = append(env, x)
 			}
 		}
-		if err := a.cmd(rest[k:], depth, false, true, nil, env, stdin); err != nil {
+		// the wrapper stdin goes to the command that reads it: with a known option model only the command word
+		// (rest[argsFrom-1]) reads it, so a later argument that looks like an interpreter is not handed it (T-2537);
+		// with no model every candidate may be the command and keeps it
+		cin := stdin
+		if argsFrom >= 0 && k != argsFrom-1 {
+			cin = nil
+		}
+		if err := a.cmd(rest[k:], depth, false, true, nil, env, cin); err != nil {
 			return err
 		}
 	}
