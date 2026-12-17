@@ -372,6 +372,7 @@ func (r *Runner) approveByCommand(run *Run, head, verdict, ref, answer, by, via,
 	if verdict == "pass" && !tierHoldReason(run.MergeHold) && !strings.HasPrefix(run.MergeHold, "T3 hard limits") {
 		// the judge passed it and something passing held it: no question to answer
 		run.TierApproved = head // the command approves the merge: the tier does not ask a second time
+		run.TierApproval = &HeldApproval{Head: head, Hold: hold, At: nowISO(), By: by}
 		run.State, run.Outcome, run.MergeHold, run.Head = Merging, "", "", head
 		_ = r.Store.TaskStatus(run.Task, "in_review", "")
 		_ = r.Store.Event(r.actor(), "task", run.Task, "run-approved", "the hold was approved by the "+who+": "+hold)
@@ -379,11 +380,15 @@ func (r *Runner) approveByCommand(run *Run, head, verdict, ref, answer, by, via,
 		return r.Store.PutRun(run)
 	}
 	if verdict == "fail" {
-		prev := run.TierApproved
+		prev, prevApproval := run.TierApproved, run.TierApproval
 		run.TierApproved = head // the owner merges over the judge: the tier does not ask a second time
-		defer func() {          // an approval that did not go through leaves no tier approval behind
+		given := &HeldApproval{Head: head, Hold: hold, At: nowISO(), By: by}
+		run.TierApproval = given
+		defer func() { // an approval that did not go through leaves no tier approval behind
 			if err != nil {
-				run.TierApproved = prev
+				if run.TierApproval == given { // an overrule already cleared it, and the one before it, otherwise
+					run.TierApproved, run.TierApproval = prev, prevApproval
+				}
 				err = errors.Join(err, r.Store.PutRun(run))
 			}
 		}()
@@ -407,10 +412,13 @@ func (r *Runner) approveByCommand(run *Run, head, verdict, ref, answer, by, via,
 		}
 		r.approveHeld(run, head)
 		if run.State == Held { // an unused approval must not merge on a later pass: retire it and ask again
-			if _, err := s.db.Exec(`UPDATE hm_asks SET ref='superseded:' || id || ':' || ref WHERE id=?`, a.ID); err != nil {
+			if _, err := s.db.Exec(`UPDATE hm_asks SET ref='superseded:' || id || ':' || ref WHERE id=? AND ref NOT LIKE 'superseded:%'`, a.ID); err != nil {
 				return err
 			}
 			r.fileHeldAsk(s, run, run.MergeHold)
+			if err := r.Store.PutRun(run); err != nil { // an overruled approval changed the hold the question shows
+				return err
+			}
 			return refuse("the approval did not release the hold: %s", run.MergeHold)
 		}
 		return r.Store.PutRun(run)

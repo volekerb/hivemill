@@ -23,6 +23,7 @@ type ciFake struct {
 func ciRunner(t *testing.T) *ciFake {
 	t.Helper()
 	r, s := testRunner(t, "")
+	trustFixtureHome(t, r.Env)
 	r.Poll = time.Millisecond
 	f := &ciFake{r: r, s: s, run: &Run{Task: "T-0001", Goal: "G-001", Project: "www", Repo: "zz-test/www", Base: "main",
 		Branch: "factory/t-0001", State: Gated, Round: 1, Head: "abc", LastGate: gatePassed("abc"), PRURL: "u1", Worktree: t.TempDir()}}
@@ -35,11 +36,18 @@ func ciRunner(t *testing.T) *ciFake {
 		}
 		return 0, "", ""
 	}
+	var name string
 	r.Tools.HC = func(args ...string) (int, string, string) {
 		switch args[0] {
 		case "run":
 			f.judges++
+			name = flagValues(args, "--name")[0]
+		case "read":
+			return 0, "Welcome to Claude Code", ""
 		case "ls":
+			if name != "" {
+				return 0, fmt.Sprintf(`{"terminals":[{"name":%q,"state":"live","agent":"claude-code","status":"idle"}]}`, name), ""
+			}
 			return 0, `{"terminals":[]}`, ""
 		}
 		return 0, "", ""
@@ -54,9 +62,6 @@ func ciRunner(t *testing.T) *ciFake {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("{}"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if err := os.WriteFile(filepath.Join(r.Env.UserHome, ".claude.json"), []byte("{}"), 0o600); err != nil {
-		t.Fatal(err)
 	}
 	return f
 }
@@ -223,11 +228,13 @@ func TestCIWaitRedResumes(t *testing.T) {
 			switch args[0] {
 			case "send":
 				sent = append(sent, args[2])
+			case "read":
+				return 0, "Welcome to Claude Code", ""
 			case "run":
 				launches++
 			case "ls":
-				if pane == "live" {
-					return 0, `{"terminals":[{"name":"claude-task-t-0001","state":"live"}]}`, ""
+				if pane == "live" || launches > 0 {
+					return 0, `{"terminals":[{"name":"claude-task-t-0001","state":"live","agent":"claude-code","status":"idle"}]}`, ""
 				}
 				return 0, `{"terminals":[]}`, ""
 			}

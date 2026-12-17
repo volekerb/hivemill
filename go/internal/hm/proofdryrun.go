@@ -37,13 +37,22 @@ func ProofDryRunLimit(cfg func(string) string) time.Duration { return proofDryRu
 // only) in dir, a clean checkout of the base commit, in the gate's environment (jobEnv, no repository variables) and
 // own session. A limit that runs out ends its whole process group (exit 124).
 func DryRunProof(ctx context.Context, dir, kind, proof string, limit time.Duration) (int, string) {
+	return DryRunCriterion(ctx, dir, Criterion{Kind: kind, Proof: proof}, limit)
+}
+
+// DryRunCriterion uses the same typed invocation as the gate for runner proofs.
+func DryRunCriterion(ctx context.Context, dir string, c Criterion, limit time.Duration) (int, string) {
 	env := slices.DeleteFunc(jobEnv(), func(kv string) bool {
 		name, _, _ := strings.Cut(kv, "=")
 		return slices.Contains(dryRunGitVars, name) || strings.HasPrefix(name, "GIT_CONFIG_KEY_") || strings.HasPrefix(name, "GIT_CONFIG_VALUE_")
 	})
-	argv := []string{"bash", "-c", proof}
-	if kind == "cmd" {
-		argv = []string{"bash", "-o", "pipefail", "-c", proof}
+	argv := []string{"bash", "-c", c.Proof}
+	if proof, err := c.runnerProof(); err != nil {
+		return 126, err.Error()
+	} else if proof != nil {
+		dir, argv = proof.command(dir)
+	} else if c.Kind == "cmd" {
+		argv = []string{"bash", "-o", "pipefail", "-c", c.Proof}
 	}
 	rc, out, errs := runCtxAttr(ctx, &syscall.SysProcAttr{Setsid: true}, limit, dir, "", env, argv...)
 	return rc, out + errs

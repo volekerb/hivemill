@@ -12,11 +12,14 @@ func invalidJudgedFake(t *testing.T) (*t3Fixture, *int) {
 	t.Helper()
 	f := gatedOn(t, Judging)
 	judges := 0
+	trustFixtureHome(t, f.r.Env)
+	hc := &fakeHC{}
 	f.r.Tools.HC = func(args ...string) (int, string, string) {
 		if args[0] == "run" {
 			judges++
+			hc.terms = []Terminal{{Name: flagValues(args, "--name")[0], State: "live", Agent: "claude-code", Status: "idle"}}
 		}
-		return 0, `{"terminals":[]}`, ""
+		return hc.hc(args...)
 	}
 	dir := filepath.Join(f.r.Env.Home, "roles", "hivemill")
 	for _, d := range []string{dir, filepath.Join(f.run.Worktree, ".hivemill")} {
@@ -24,8 +27,7 @@ func invalidJudgedFake(t *testing.T) (*t3Fixture, *int) {
 			t.Fatal(err)
 		}
 	}
-	for _, p := range []string{filepath.Join(dir, "task-judge.json.in"), filepath.Join(dir, "task-judge.md"),
-		filepath.Join(f.r.Env.UserHome, ".claude.json")} {
+	for _, p := range []string{filepath.Join(dir, "task-judge.json.in"), filepath.Join(dir, "task-judge.md")} {
 		if err := os.WriteFile(p, []byte("{}"), 0o600); err != nil {
 			t.Fatal(err)
 		}

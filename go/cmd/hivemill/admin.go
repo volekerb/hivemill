@@ -626,6 +626,9 @@ func oneLine(s string, n int) string {
 func lintReport(w io.Writer, cfg func(string) string, id, spec, acceptance, repo string) []string {
 	for _, c := range hm.Criteria(acceptance) {
 		p := c.Proof
+		if c.RunnerOnly {
+			p = "[runner] " + p
+		}
 		if p == "" {
 			p = c.Text
 		}
