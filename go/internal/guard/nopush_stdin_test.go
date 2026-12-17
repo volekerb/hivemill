@@ -227,6 +227,18 @@ func TestGroupStdinReviewFollowups(t *testing.T) {
 	if d := time.Since(start); d > 5*time.Second {
 		t.Errorf("deeply nested group stdin took %v", d)
 	}
+	// the bound does not hide a privileged command from the other checks
+	var p strings.Builder
+	for i := 0; i < 260; i++ {
+		p.WriteString("{ ")
+	}
+	p.WriteString("her" + "dr pane close x; ")
+	for i := 0; i < 260; i++ {
+		p.WriteString("} <<<a; ")
+	}
+	if err := Check(p.String(), "", "lead", true); err == nil {
+		t.Errorf("deeply nested privileged command: allowed, want refused")
+	}
 
 	// (5) the json formatting module reads data, not a program. Its neighbours stay refused, and so does an inner
 	// stdin source inside an outer process substitution: the interpreter can still open the outer descriptor.

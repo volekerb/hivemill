@@ -546,12 +546,13 @@ func (a *Analyzer) script(text string, depth int) error {
 		return pipeSrc
 	}
 	groups, union, ok := groupStdin(cmds, trail, procIn, otherIn, hds, reFdInRedirect.MatchString(text), inh != nil && inh.proc, pipeSrcFor)
-	if !ok || (inh != nil && len(cmds)*(1+len(inh.texts)) > maxGroupStdinWork) {
+	// the bound refuses for no-push roles only: other roles must still reach the privileged-command checks
+	if a.noPush() && (!ok || (inh != nil && len(cmds)*(1+len(inh.texts)) > maxGroupStdinWork)) {
 		return blockf("too much nested group stdin to scan; split the command")
 	}
 	for _, sub := range subs { // T-2540: a quoted substitution reads the stdin of the groups around its command
 		sin, err := subStdin(text, sub, cmds, groups, union, inh)
-		if err != nil {
+		if err != nil && a.noPush() {
 			return err
 		}
 		a.inherit = sin
