@@ -1,7 +1,10 @@
 package hm
 
 import (
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -69,6 +72,8 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 		by = "director"
 	}
 	via, spend, scoped := "", "", ""
+	var held *answerHold
+	var err error
 	if answered && by == BossName && r.OwnerWords != "" {
 		// the boss records an owner decision: the owner's exact words, checked against what the owner typed in the boss
 		// pane (AcceptOwnerWords), go first in the answer
@@ -85,6 +90,11 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 		// question never merges another PR. One message settles each open question it covers once (BindOwnerAnswer):
 		// "approve all" every question open when it was said, "approve 12 and 13" those two, a bare "approved" one.
 		if approves(text) {
+			// the answer lock first: waiting for a merge call of the task must not hold the owner-merge lock
+			if held, err = r.holdAnswer(id); err != nil {
+				return err
+			}
+			defer held.release()
 			one := r.lock("owner-merge", false) // the list of used messages has one writer at a time
 			if one == nil {
 				return fmt.Errorf("%w: an owner merge is running; run it again", ErrRefused)
@@ -103,7 +113,7 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 		}
 		by, via, text = "owner", BossName, OwnerViaBoss(r.OwnerWords, text)
 	}
-	if err := r.closeAsk(id, answered, text, by, via); err != nil {
+	if err := r.closeAskHeld(id, answered, text, by, via, "", held); err != nil {
 		return err
 	}
 	// the question it settled first ("TS SHA #N", as AnswerAction records a proposal), then the message itself, so no
@@ -180,6 +190,11 @@ func (r *Runner) closeAsk(id int64, answered bool, text, by, via string) error {
 
 // closeAskAt is closeAsk with the judged head the answerer saw ("" for none: the head at answer time is recorded).
 func (r *Runner) closeAskAt(id int64, answered bool, text, by, via, seen string) error {
+	return r.closeAskHeld(id, answered, text, by, via, seen, nil)
+}
+
+// closeAskHeld is closeAskAt with the answer lock already taken (holdAnswer); nil takes it here for an answer.
+func (r *Runner) closeAskHeld(id int64, answered bool, text, by, via, seen string, held *answerHold) error {
 	s, err := r.sq()
 	if err != nil {
 		return err
@@ -199,13 +214,27 @@ func (r *Runner) closeAskAt(id int64, answered bool, text, by, via, seen string)
 	}
 	var before *Ask
 	if answered {
-		before, _ = s.Ask(id)
+		if before, err = s.Ask(id); err != nil { // its task names the answer lock: no lock, no answer
+			return err
+		}
 		if why := r.manualRewriteRefusal(s, before, text); why != "" {
 			return fmt.Errorf("%w: %s", ErrRefused, why)
 		}
 	}
-	if err := s.CloseAskAt(id, status, strings.TrimSpace(text), by, seen); err != nil {
+	if held == nil && before != nil { // no answer lands between the last look and the merge call (mergeNow)
+		wait := r.answerWait()
+		if via == "console" && wait > consoleAnswerWait {
+			wait = consoleAnswerWait
+		}
+		held = r.answerLock(before.Task, wait)
+	}
+	err = s.CloseAskAt(id, status, strings.TrimSpace(text), by, seen)
+	held.release() // the merge call may go on: the answer is recorded
+	if err != nil {
 		return err
+	}
+	if answered && !approves(text) {
+		r.reportMerge(held)
 	}
 	if before != nil && strings.HasPrefix(before.Ref, manualRefPrefix) && manualRewrite(text) { // the owner sends the task back to draft
 		if err := r.rewriteManual(s, before); err != nil {
@@ -237,6 +266,134 @@ func (r *Runner) closeAskAt(id int64, answered bool, text, by, via, seen string)
 		r.ownerAlert("hivemill-"+by+"-answer", fmt.Sprintf("the %s answered %s: %s", by, what, strings.TrimSpace(text)))
 	}
 	return nil
+}
+
+// answerHold is the answer lock of a task taken for one answer.
+type answerHold struct {
+	task   string
+	l      *runnerLock // nil: not taken (no task, an unusable lock file, or the wait ran out); the answer is recorded anyway
+	prev   []byte      // the merge note found under the lock, written back on release for the answers still waiting
+	note   string      // its first word, mergeNoteCalling when the wait ran out
+	waited bool        // a merge call of the task held the lock while the answer waited
+}
+
+// release writes the merge note back and lets the merge call, or the next answer, go on. A second call does nothing.
+func (h *answerHold) release() {
+	if h == nil || h.l == nil {
+		return
+	}
+	prev := h.prev
+	if h.note == mergeNoteCalling { // the lock is free, so the call that wrote it ended: no answer may wait on it
+		prev = []byte(mergeNoteCalled + strings.TrimPrefix(string(prev), mergeNoteCalling))
+	}
+	if h.l.Truncate(0) == nil {
+		_, _ = h.l.WriteAt(prev, 0)
+	}
+	h.l.Close()
+	h.l = nil
+}
+
+// holdAnswer takes the answer lock for an answer to question id (nil when it has no task). A failed lookup refuses
+// the answer: recorded without the lock, it could land unseen between the last look and the merge call.
+func (r *Runner) holdAnswer(id int64) (*answerHold, error) {
+	s, err := r.sq()
+	if err != nil {
+		return nil, err
+	}
+	a, err := s.Ask(id)
+	if err != nil || a == nil {
+		return nil, err
+	}
+	return r.answerLock(a.Task, r.answerWait()), nil
+}
+
+// consoleAnswerWait bounds the wait of an answer from the obs console, which holds a page request open meanwhile.
+const consoleAnswerWait = time.Minute
+
+func (r *Runner) answerWait() time.Duration {
+	if r.AnswerWait > 0 {
+		return r.AnswerWait
+	}
+	return 2 * time.Minute
+}
+
+// answerLock takes the answer lock of task, waiting at most wait for a merge call of the task to end. The answer is
+// never lost: when the wait runs out (a merge call that hangs), it is recorded without the lock and reported as maybe
+// merged. A lock file that cannot be opened or locked is not waited for: mergeNow cannot take it either, so no merge
+// call runs. While the answer holds the lock its note says mergeNoteAnswer, so an answer that waits behind it does not
+// count it as a merge call; release writes the merge call's note back for the answers still waiting on that call.
+func (r *Runner) answerLock(task string, wait time.Duration) *answerHold {
+	if task == "" {
+		return nil
+	}
+	h := &answerHold{task: task}
+	file := filepath.Join(r.Env.StateDir(), "locks", answerLockName(task)+".lock")
+	end := time.Now().Add(wait)
+	for {
+		l, err := r.lockErr(answerLockName(task), false)
+		if err == nil {
+			b := make([]byte, 128)
+			n, _ := l.ReadAt(b, 0)
+			h.l, h.prev = l, b[:n]
+			h.note = mergeNoteWord(h.prev)
+			setMergeNote(l, mergeNoteAnswer, "-")
+			return h
+		}
+		if !errors.Is(err, errLockBusy) {
+			r.printf("%s: the answer lock cannot be taken (%v); no merge call can run without it, the answer is recorded\n", task, err)
+			return h
+		}
+		if b, rerr := os.ReadFile(file); rerr == nil && mergeSide(mergeNoteWord(b)) {
+			h.waited = true // the holder is the merge side: answers say mergeNoteAnswer while they hold the lock
+		}
+		if !time.Now().Before(end) {
+			if !h.waited { // the holder was never seen on the merge side: another answer, no merge to report
+				r.printf("%s: the answer lock stayed taken for %s; the answer is recorded without it\n", task, wait)
+				return h
+			}
+			h.note = mergeNoteCalling
+			return h
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+// mergeSide reports whether a note is the merge side's while it holds the lock (or a crash left it).
+func mergeSide(note string) bool { return note == mergeNoteLooking || note == mergeNoteCalling }
+
+// mergeNoteWord is the first word of a merge note.
+func mergeNoteWord(b []byte) string {
+	return strings.SplitN(strings.TrimSpace(string(b)), " ", 2)[0]
+}
+
+// reportMerge says in one line, and to the owner, that the PR of the task was merged, or may have been, before an
+// answer that does not approve was recorded: by the merge call that the answer waited for, or by one that crashed in
+// the call (its note still says mergeNoteCalling). It says nothing when the answer waited for no merge call.
+func (r *Runner) reportMerge(h *answerHold) {
+	if h == nil {
+		return
+	}
+	how := ""
+	switch {
+	case h.note == mergeNoteCalling: // a merge call that hangs, or one that crashed: reported once, release spends it
+		how = "may have been merged"
+	case !h.waited:
+		return
+	case h.note == mergeNoteMerged:
+		how = "was merged"
+	case h.note == mergeNoteCalled:
+		how = "may have been merged"
+	default:
+		return
+	}
+	pr := ""
+	if run, err := r.Store.Run(h.task); err == nil && run != nil && run.PRURL != "" {
+		pr = " " + run.PRURL
+	}
+	line := fmt.Sprintf("%s: the PR%s %s before this answer was recorded; the answer does not undo a merge", h.task, pr, how)
+	r.printf("%s\n", line)
+	r.ownerAlert("hivemill-answer-after-merge", line) // a console answer has no terminal to print to
+	_ = r.Log.Emit("ask.after_merge", nil, Event{Data: map[string]any{"task": h.task, "pr": strings.TrimSpace(pr), "merge": how}})
 }
 
 // AskLine is one question as `ask list` prints it.
