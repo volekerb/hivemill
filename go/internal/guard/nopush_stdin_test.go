@@ -196,6 +196,11 @@ func TestGroupStdinReviewFollowups(t *testing.T) {
 		hd("( python3 ; echo \")\" \"(\" )"),
 		"( python3 ; echo \\) \\( ) <<< \"" + push + "\"",
 		"{ { python3 < /dev/fd/63; } <<< x; } < <(echo 'print(1)')",
+		// review round 3: a decoy word holding the substitution text, and a shielded command naming the descriptor
+		"echo 'bash -c \"bash\"'; { y=\"$(bash -c \"bash\")\"; } <<< 'git push'",
+		"{ python3 /dev/fd/63 <<< 'x'; } < <(echo \"" + push + "\")",
+		"{ python3 <<< 'exec(open(\"/dev/fd/63\").read())'; } < <(echo \"" + push + "\")",
+		"{ python3 /proc/self/fd/0 <<< 'x'; } < <(echo \"" + push + "\")",
 	}
 	for _, role := range []string{"qa", "researcher"} {
 		for _, cmd := range refused {

@@ -72,8 +72,11 @@ func groupStdin(cmds []pcmd, trail map[int]byte, procIn, otherIn map[int]bool, h
 	balanced := true
 	work := 0
 	// ownIn is whether cmds[h] reads only its own heredoc or here-string: an inherited process substitution is masked
+	// A command whose words or program text name a descriptor path (`/dev/fd/63`, `/proc/self/fd/0`) may open the
+	// outer descriptor itself: never shielded (T-2540).
 	ownIn := func(h int) bool {
-		return !fdRedir && h < len(cmds) && (len(cmds[h].hs) > 0 || len(hds[h]) > 0) && !otherIn[h] && !procIn[h]
+		return !fdRedir && h < len(cmds) && (len(cmds[h].hs) > 0 || len(hds[h]) > 0) && !otherIn[h] && !procIn[h] &&
+			!namesFdPath(cmds[h].words) && !namesFdPath(cmds[h].hs) && !namesFdPath(hds[h])
 	}
 	shield := map[int]bool{}
 	for n := range cmds {
@@ -431,6 +434,18 @@ func shellStdin(ch *stdinChannel) *groupIn {
 	return &groupIn{texts: texts, proc: ch.proc}
 }
 
+// namesFdPath is whether a text may name a descriptor path: any "fd", "stdin", "/dev" or "/proc" (fails closed).
+func namesFdPath(texts []string) bool {
+	for _, t := range texts {
+		for _, k := range []string{"fd", "stdin", "/dev", "/proc"} {
+			if strings.Contains(t, k) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // subStdin is the stdin a quoted command substitution inherits (T-2540): the group stdin of each command whose words
 // hold it, and the stdin inherited by the script around it. A substitution no command word holds gets the stdin of
 // every group in the script (fails closed). Nil when there is none.
@@ -452,7 +467,9 @@ func subStdin(sub string, cmds []pcmd, groups map[int]*groupIn, union groupIn, i
 			return nil, blockf("too much nested group stdin to scan; split the command")
 		}
 	}
-	if !hit {
+	// shlex drops the quotes and escapes inside the holder word, so a substitution with any of them is matched
+	// only by chance (perhaps by a decoy word): it gets the union too (T-2540).
+	if !hit || strings.ContainsAny(sub, "\"'\\") {
 		g.texts = append(g.texts, union.texts...)
 		g.proc = g.proc || union.proc
 	}
