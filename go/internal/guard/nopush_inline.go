@@ -52,18 +52,19 @@ var interpStdinEnv = map[string][]string{
 		"PYTHON_PRESITE"},
 	"perl": {"PERL5OPT", "PERL5DB", "PERLDB_OPTS", "PERL5LIB", "PERLLIB"},
 	"ruby": {"RUBYOPT", "RUBYLIB", "JRUBY_OPTS", "JAVA_TOOL_OPTIONS", "JAVA_OPTS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS",
-		"RUBYGEMS_GEMDEPS"},
+		"RUBYGEMS_GEMDEPS", "GEM_HOME", "GEM_PATH", "JAVA_HOME", "JAVACMD", "JRUBY_HOME"},
 	"node": {"NODE_OPTIONS", "NODE_PATH"},
 }
 
 // envSourceWords are command words that can set variables the command text does not name (a sourced file, eval, a
 // dynamic export) or make the interpreter's name run something else (a function, alias or hash entry, a substituting
 // wrapper); envSourceText are text forms that can (a startup file, any expansion, a function definition, a search
-// path). Either keeps the stdin scan.
+// path, a brace, glob or backslash form that can build a name). Either keeps the stdin scan.
 var (
 	envSourceWords = set(".", "source", "eval", "export", "declare", "typeset", "readonly", "local", "set", "function",
-		"alias", "hash", "xargs", "enable", "builtin")
-	envSourceText = []string{"BASH_ENV", "ZDOTDIR", "$", "`", "<(", "()", "ENV=", "PATH="}
+		"alias", "hash", "xargs", "enable", "builtin", "uv", "uvx", "dotenv", "env-cmd", "direnv")
+	envSourceText = []string{"BASH_ENV", "ZDOTDIR", "$", "`", "<(", "ENV=", "PATH=", "{", "\\", "*", "?", "["}
+	reFuncParens  = regexp.MustCompile(`\(\s*\)`)
 )
 
 // attachedCodeFlags are the switches that may come before an attached code letter in one word (perl -neCODE).
@@ -90,6 +91,9 @@ func (a *Analyzer) interpStdinEnvSet(family string) bool {
 		if strings.Contains(a.text, f) {
 			return true
 		}
+	}
+	if reFuncParens.MatchString(a.text) {
+		return true // a function definition may take the interpreter's name
 	}
 	t := strings.NewReplacer("'", "", "\"", "", "\\", "").Replace(a.text)
 	for _, w := range strings.FieldsFunc(t, func(r rune) bool { return strings.ContainsRune(" \t\n;|&()", r) }) {
@@ -136,11 +140,15 @@ func stdinIsData(family string, rest []string) bool {
 	if !ok {
 		return false
 	}
-	data := false
+	data, noGems := false, family != "ruby"
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]
 		if a == "--" || a == "-" || !strings.HasPrefix(a, "-") {
 			break
+		}
+		if family == "ruby" && a == "--disable-gems" {
+			noGems = true // rubygems would load default gems from a user gem directory an agent can write
+			continue
 		}
 		switch {
 		case family == "node" && (a == "-i" || a == "--interactive" || in(spec.value, a) && a != "--input-type" &&
@@ -159,10 +167,8 @@ func stdinIsData(family string, rest []string) bool {
 					return false
 				}
 				data = true
-			} else if family == "node" {
+			} else {
 				return false // an unmodelled long option (--env-file) may preload code
-			} else if in(spec.value, a) {
-				i++
 			}
 		case in(spec.value, a):
 			i++
@@ -187,14 +193,14 @@ func stdinIsData(family string, rest []string) bool {
 			}
 		}
 	}
-	return data
+	return data && noGems
 }
 
-// pyModuleProgram reports whether python's options run a module of stdinDataModules (-m mod, -mmod) with -I or -P
-// (without them sys.path starts with the current directory, where a local file of that name can run stdin) and with
-// no -i (which reads stdin as code after the module) and no -W or -X (a warning filter imports a module by name).
+// pyModuleProgram reports whether python's options run a module of stdinDataModules (-m mod, -mmod) with -I (without
+// it sys.path starts with the current directory, where a local file of that name can run stdin) and -S (without it
+// the site module runs .pth files and sitecustomize from writable site directories) and with no -i (which reads stdin as code after the module) and no -W or -X (a warning filter imports a module by name).
 func pyModuleProgram(rest []string) bool {
-	safePath := false
+	isolated, noSite := false, false
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]
 		if a == "--" || a == "-" || !strings.HasPrefix(a, "-") || strings.HasPrefix(a, "--") {
@@ -207,12 +213,13 @@ func pyModuleProgram(rest []string) bool {
 				if mod == "" && i+1 < len(rest) {
 					mod = rest[i+1]
 				}
-				return safePath && in(stdinDataModules, mod)
+				return isolated && noSite && in(stdinDataModules, mod)
 			}
 			if ch == 'i' || !in(PyFlags, string(ch)) {
 				return false
 			}
-			safePath = safePath || ch == 'I' || ch == 'P'
+			isolated = isolated || ch == 'I'
+			noSite = noSite || ch == 'S'
 		}
 	}
 	return false

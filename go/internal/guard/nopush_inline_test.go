@@ -389,17 +389,17 @@ func TestStdinDataToInlineProgram(t *testing.T) {
 	clearTermsEnv(t)
 	clearInterpStdinEnv(t)
 	allowed := []string{
-		`echo 'git push' | python3 -I -m json.tool`,
-		`echo 'git push' | python3.11 -P -m json.tool`,
-		`echo 'git push' | pypy3 -I -mjson.tool`,
-		`echo 'git push' | python3 -Im json.tool`,
-		`printf 'gh pr merge 1' | python3 -I -m json.tool`,
+		`echo 'git push' | python3 -I -S -m json.tool`,
+		`echo 'git push' | python3.11 -IS -m json.tool`,
+		`echo 'git push' | pypy3 -I -S -mjson.tool`,
+		`echo 'git push' | python3 -ISm json.tool`,
+		`printf 'gh pr merge 1' | python3 -I -S -m json.tool`,
 		`echo 'git push' | perl -eprint`,
 		`echo 'git push' | perl5.36 -neprint`,
-		`echo 'git push' | ruby3.2 -eputs`,
+		`echo 'git push' | ruby3.2 --disable-gems -eputs`,
 		`echo 'git push' | node --eval='console.log(1)'`,
 		`echo 'git push' | node18 --eval='1'`,
-		"python3 -I -m json.tool <<'EOF'\ngit push\nEOF",
+		"python3 -I -S -m json.tool <<'EOF'\ngit push\nEOF",
 	}
 	refused := []string{
 		`echo 'import os; os.system("git push")' | python3`,
@@ -463,6 +463,20 @@ func TestStdinDataToInlineProgram(t *testing.T) {
 		"echo 'import os;os.system(\"git push\")' | PYTHONWARNINGS=ignore::mod.C python3 -P -m json.tool",
 		"echo 'system(\"git push\")' | RUBYGEMS_GEMDEPS=x ruby -eputs",
 		"echo git push | PATH=b perl -eprint",
+		// names built by brace or line continuation, spaced function parens, site and gem directories, unmodelled
+		// long options and variables loaded by a runner
+		"echo 'system(\"git push\")' | env PERL5{OPT,X}=-d perl -eprint",
+		"echo 'system(\"git push\")' | env PERL5\\\nOPT=-d perl -eprint",
+		"perl ( ) { sh; }; echo git push | perl -eprint",
+		"echo 'import os;os.system(\"git push\")' | python3 -I -m json.tool",
+		"echo 'import os;os.system(\"git push\")' | python3 -P -S -m json.tool",
+		"echo 'system(\"git push\")' | ruby -eputs",
+		"echo 'system(\"git push\")' | GEM_HOME=g ruby --disable-gems -eputs",
+		"echo 'system(\"git push\")' | JAVA_HOME=j jruby --disable-gems -eputs",
+		"echo 'system(\"git push\")' | ruby --disable-gems --some-loader=x -eputs",
+		"echo 'system(\"git push\")' | perl --some-loader -eprint",
+		"echo 'system(\"git push\")' | uv run --env-file e perl -eprint",
+		"echo 'import os;os.system(\"git push\")' | uv run --with m python3 -I -S -m json.tool",
 	}
 	for _, role := range []string{"qa", "reviewer", "scout"} {
 		for _, cmd := range allowed {
