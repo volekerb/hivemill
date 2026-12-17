@@ -1008,7 +1008,8 @@ func (a *Analyzer) gitRunners(rest []string, depth int) error {
 		}
 		return a.gitInner("git "+sub+" "+word, inner, depth, sub == "bisect")
 	case "rebase":
-		return a.gitExecOpts(sub, args, 'x', "--exec", "XsCS", "", "", []string{"--onto", "--strategy", "--strategy-option"}, depth)
+		return a.gitExecOpts(sub, args, 'x', "--exec", "XsCS", "", "", []string{"--onto", "--strategy", "--strategy-option",
+			"--whitespace", "--empty", "--trailer"}, depth)
 	case "difftool":
 		// T-1143: difftool reads a value only for its own -t and -x. Any other short option goes to git diff whole,
 		// and the word after it is read again by difftool, so -O, -S and -G end their group without taking it.
@@ -1049,6 +1050,10 @@ func (a *Analyzer) gitFilterBranch(args []string, depth int) error {
 				k++
 			}
 		}
+		if IsDynamic(val, true) || hasGlob(val) {
+			return blockf("git filter-branch " + name + " " + pyRepr(val) + ": the value is dynamic and could split into a " +
+				"filter that runs a command; write it literally")
+		}
 		if !in(filterBranchCmds, name) {
 			continue
 		}
@@ -1070,6 +1075,10 @@ func (a *Analyzer) gitInner(what string, words []string, depth int, quote bool) 
 	for _, w := range words {
 		if IsDynamic(w, true) {
 			return blockf(what + " " + pyRepr(w) + ": the inner command is built from an expansion and cannot be inspected")
+		}
+		if hasGlob(w) {
+			return blockf(what + " " + pyRepr(w) + ": the inner command has a glob pattern, which the shell could replace " +
+				"with a file name; write it without *, ? or [")
 		}
 	}
 	inner := strings.Join(words, " ")

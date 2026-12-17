@@ -973,6 +973,12 @@ func TestGitRunnersFiltersAndDiffOptions(t *testing.T) {
 		`git difftool --tool --extcmd '-x` + push + `' HEAD`,
 		`git rebase --onto -s -x '` + push + `' HEAD~1`,
 		`printf x | xargs git filter-branch`,
+		`git rebase --whitespace -s -x '` + push + `' HEAD~1`,
+		`git rebase --empty -s -x '` + push + `' HEAD~1`,
+		`git filter-branch -d $X HEAD`,
+		`git filter-branch --original * HEAD`,
+		`git filter-branch --msg-filter cat* HEAD`,
+		`git rebase -x ./x* HEAD~1`,
 	} {
 		err := f.check(cmd, f.wt, "coder")
 		if err == nil || IsDelegate(err) {
