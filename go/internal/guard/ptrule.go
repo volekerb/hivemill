@@ -817,7 +817,7 @@ func (pt *publicText) gh(a []string) error {
 			repo = x[2:]
 		}
 	}
-	pos := ghPositionals(a)
+	pos := ghReading(a)
 	if len(pos) < 2 && !(len(pos) > 0 && pos[0] == "api") {
 		return nil
 	}

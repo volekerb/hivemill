@@ -32,6 +32,42 @@ func ghPositionals(a []string) []string {
 	return pos
 }
 
+// ghReading is the positional reading of a gh command that the public-text and frozen-repo rule checks (T-2497, F1
+// of T-1161): a global flag before the verb may take a value, so a positional right after a flag token is read both
+// as that value and as the verb. The first reading that is a write (or gh api) wins; with none, the plain reading.
+// Every reading is a suffix of the plain one, so this only adds refusals.
+func ghReading(a []string) []string {
+	pos := ghPositionals(a)
+	var afterFlag []bool
+	for k, x := range a {
+		if strings.HasPrefix(x, "-") || (k > 0 && (a[k-1] == "-R" || a[k-1] == "--repo")) {
+			continue
+		}
+		afterFlag = append(afterFlag, k > 0 && len(a[k-1]) > 1 && strings.HasPrefix(a[k-1], "-") && !strings.Contains(a[k-1], "="))
+	}
+	for k := range pos {
+		if ghWriteReading(pos[k:]) {
+			return pos[k:]
+		}
+		if !afterFlag[k] {
+			break // not a flag value: this positional is the verb
+		}
+	}
+	return pos
+}
+
+// ghWriteReading reports whether a positional reading names gh api or a gh write verb.
+func ghWriteReading(pos []string) bool {
+	if len(pos) > 0 && pos[0] == "api" {
+		return true
+	}
+	if len(pos) < 2 {
+		return false
+	}
+	subs, ok := ptGhWrites[pos[0]]
+	return ok && in(subs, pos[1])
+}
+
 // ptShellPayload is the code of `sh -c CODE` / `eval ARGS` for PublicText.command (HQ mode), "" for none.
 func ptShellPayload(name string, rest []string) string {
 	if name == "eval" {
@@ -180,9 +216,38 @@ func ptGitHint(s string, p int) bool {
 	return false
 }
 
+// ptGhHint also reads past flags and their values before the verb, so -R x, --repo x, --repo=x, -Rx and any other
+// global flag in front still hint a write (T-2497, F2 of T-1161).
 func ptGhHint(s string, p int) bool {
 	q := skipSpace(s, p)
-	return q > p && keywordAt(s, q, "pr", "issue", "release", "api")
+	if q == p {
+		return false
+	}
+	positions := []int{q}
+	for pos := q; pos < len(s) && s[pos] == '-'; {
+		a := skipNonSpace(s, pos+1)
+		b := skipSpace(s, a)
+		if a == pos+1 || b == a || b >= len(s) {
+			break
+		}
+		positions = append(positions, b)
+		pos = b
+		if s[b] != '-' { // a value of the flag, or the verb
+			c := skipNonSpace(s, b)
+			d := skipSpace(s, c)
+			if d == c || d >= len(s) {
+				break
+			}
+			positions = append(positions, d)
+			pos = d
+		}
+	}
+	for _, at := range positions {
+		if keywordAt(s, at, "pr", "issue", "release", "api") {
+			return true
+		}
+	}
+	return false
 }
 
 // ptGitReaches is PublicText.git up to the first use of the config: the subcommand is one of PT_GIT_SUBS (or a
@@ -243,7 +308,7 @@ func annotatedTagFlag(a string) bool {
 
 // ptGhReaches is PublicText.gh (and gh_api) up to the first use of the config.
 func ptGhReaches(args []string) bool {
-	pos := ghPositionals(args)
+	pos := ghReading(args)
 	if len(pos) < 2 && !(len(pos) > 0 && pos[0] == "api") {
 		return false
 	}
