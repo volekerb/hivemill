@@ -366,6 +366,7 @@ func (a *Analyzer) script(text string, depth int) error {
 	hds := map[int][]string{} // T-0882: heredoc bodies join the here-string stdin channel
 	trail := map[int]byte{}   // T-2493: subshell / process-substitution parens, by the command each piece ended
 	procIn := map[int]bool{}  // T-2493: commands whose stdin is `< <(…)`
+	ownIn := map[int]bool{}   // T-2493: commands with a `<` redirect of their own
 	slotPop := 0
 	var stack []pcmd
 	assignOrReserved := func(w string) bool { return IsAssign(w) || in(Reserved, w) }
@@ -421,6 +422,9 @@ func (a *Analyzer) script(text string, depth int) error {
 		if (strings.Contains(tok, "<") || strings.Contains(tok, ">")) && !strings.Contains(tok, "(") {
 			if tok == "<" && hasNxt && strings.HasPrefix(nxt, "<(") {
 				procIn[len(cmds)] = true
+			}
+			if strings.HasPrefix(tok, "<") && !strings.HasPrefix(tok, "<<") {
+				ownIn[len(cmds)] = true // a `<` redirect replaces any inherited stdin
 			}
 			if hasNxt && !IsPunct(nxt) {
 				if tok == "<<<" {
@@ -538,7 +542,10 @@ func (a *Analyzer) script(text string, depth int) error {
 		if g := groups[n]; g != nil { // T-2493: the stdin of an enclosing group is scanned too
 			chin.hs = append(chin.hs, g.texts...)
 			chin.group = g.texts
-			chin.proc = chin.proc || g.proc
+			// an inherited process substitution matters only when the command has no stdin of its own
+			if !c.piped && len(stdinHS) == 0 && !ownIn[n] {
+				chin.proc = chin.proc || g.proc
+			}
 		}
 		if err := a.soft(a.cmd(c.words, depth, c.piped, false, c.hs, nil, chin)); err != nil {
 			return err

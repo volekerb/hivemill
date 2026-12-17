@@ -110,6 +110,9 @@ func TestStdinScanEnclosingGroup(t *testing.T) {
 			"(python3)<<'E'\n" + body + "\nE",
 			"(python3)<<<\"" + body + "\"",
 			"{ uv run python3; } <<< \"" + body + "\"",
+			"case 1 in 1) echo \"" + body + "\" | (python3) ;; esac",
+			"echo $((1<<(2))); python3 <<'B'\n" + body + "\nB",
+			"echo $((1<<2>>1)); python3 <<'B'\n" + body + "\nB",
 		}
 	}
 	for _, role := range []string{"qa", "researcher"} {
@@ -137,6 +140,10 @@ func TestStdinScanEnclosingGroup(t *testing.T) {
 			"while read x; do echo \"$x\"; done < <(ls)",
 			"echo $((1<<2))",
 			"{ python3 script.py; } <<'E'\ngit push\nE",
+			"while read f; do python3 - \"$f\" <<'P'\nimport sys; print(sys.argv)\nP\ndone < <(ls)",
+			"while read f; do echo 'print(1)' | python3; done < <(ls)",
+			"while read f; do python3 <<< 'print(1)'; done < <(ls)",
+			"while read f; do python3 < /dev/null; done < <(ls)",
 		)
 		for _, cmd := range allowed {
 			if err := Check(cmd, "", role, false); err != nil {

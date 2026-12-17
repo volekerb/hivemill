@@ -622,11 +622,8 @@ func Preprocess(cmd string, foldTicks bool, bodies *[]Heredoc, slots *[]HeredocS
 			arithEnd = arithClose(cmd, i+3)
 		}
 		if c == '<' && strings.HasPrefix(cmd[i:], "<<") && !strings.HasPrefix(cmd[i:], "<<<") {
-			if i < arithEnd { // the slot stays, so script()'s << tokens keep their order, but no body is read
-				if slots != nil {
-					*slots = append(*slots, HeredocSlot{})
-				}
-				out = append(out, "<<")
+			if i < arithEnd { // a shift: no slot, no body, and no << token for script() to pop a slot with
+				out = append(out, " + ")
 				i += 2
 				continue
 			}

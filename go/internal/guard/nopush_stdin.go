@@ -129,6 +129,12 @@ func groupStdin(cmds []pcmd, trail map[int]byte, procIn map[int]bool, hds map[in
 		case parenSub:
 			if !inCase { // `(` before a case pattern
 				stack = append(stack, open{start: n + 1, outer: n, closer: ")"})
+			} else if n < len(cmds) && cmds[n].piped {
+				// a subshell piped into inside a case branch is not tracked as a frame: its pipe text goes everywhere
+				if p := pipeSrc(n); p != "" {
+					balanced = false
+					all = append(all, groupIn{texts: []string{p}})
+				}
 			}
 		case parenProc:
 			stack = append(stack, open{start: n + 1, outer: -1, closer: ")", proc: true})
