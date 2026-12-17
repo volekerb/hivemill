@@ -367,6 +367,7 @@ func (a *Analyzer) script(text string, depth int) error {
 	trail := map[int]byte{}   // T-2493: subshell / process-substitution parens, by the command each piece ended
 	procIn := map[int]bool{}  // T-2493: commands whose stdin is `< <(…)`
 	ownIn := map[int]bool{}   // T-2493: commands with a `<` redirect of their own
+	dupIn := map[int]bool{}   // T-2493: commands with a `<&` fd dup
 	slotPop := 0
 	var stack []pcmd
 	assignOrReserved := func(w string) bool { return IsAssign(w) || in(Reserved, w) }
@@ -423,8 +424,10 @@ func (a *Analyzer) script(text string, depth int) error {
 			if tok == "<" && hasNxt && strings.HasPrefix(nxt, "<(") {
 				procIn[len(cmds)] = true
 			}
-			if strings.HasPrefix(tok, "<") && !strings.HasPrefix(tok, "<<") {
-				ownIn[len(cmds)] = true // a `<` redirect replaces any inherited stdin
+			if strings.Contains(tok, "<&") || (strings.HasPrefix(tok, "<") && hasNxt && strings.HasPrefix(nxt, "&")) {
+				dupIn[len(cmds)] = true // an fd dup can point stdin back at the inherited one
+			} else if tok == "<" && hasNxt && !strings.HasPrefix(nxt, "<(") && !in(stdinAliases, nxt) {
+				ownIn[len(cmds)] = true // a `<` file redirect replaces any inherited stdin
 			}
 			if hasNxt && !IsPunct(nxt) {
 				if tok == "<<<" {
@@ -519,6 +522,21 @@ func (a *Analyzer) script(text string, depth int) error {
 		return pipeSrc
 	}
 	groups := groupStdin(cmds, trail, procIn, hds, pipeSrcFor)
+	// litPipe: the command is piped straight from an echo/printf literal (after any reserved words), so its stdin
+	// is that literal and not an inherited one (T-2493).
+	litPipe := func(n int) bool {
+		if n < 1 || !cmds[n].piped {
+			return false
+		}
+		for _, w := range cmds[n-1].words {
+			if in(Reserved, w) {
+				continue
+			}
+			b := pyBasename(w)
+			return b == "echo" || b == "printf"
+		}
+		return false
+	}
 	for n, c := range cmds {
 		if !a.HQ {
 			for _, r := range reds {
@@ -543,7 +561,7 @@ func (a *Analyzer) script(text string, depth int) error {
 			chin.hs = append(chin.hs, g.texts...)
 			chin.group = g.texts
 			// an inherited process substitution matters only when the command has no stdin of its own
-			if !c.piped && len(stdinHS) == 0 && !ownIn[n] {
+			if dupIn[n] || !((c.piped && litPipe(n)) || len(stdinHS) > 0 || ownIn[n]) {
 				chin.proc = chin.proc || g.proc
 			}
 		}

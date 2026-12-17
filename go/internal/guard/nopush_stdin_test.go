@@ -128,6 +128,10 @@ func TestStdinScanEnclosingGroup(t *testing.T) {
 			"while read x; do python3; done < <(echo 'print(1)')",
 			"(python3)< <(echo 'print(1)')",
 			"uv run python3 < <(echo 'print(1)')",
+			"{ python3 <&0; } < <(echo 'print(1)')",
+			"{ python3 < /dev/stdin; } < <(echo 'print(1)')",
+			"{ cat | python3; } < <(echo 'print(1)')",
+			"{ python3 <<< 'print(1)' 0<&3; } 3< <(echo 'print(1)')",
 		} {
 			if err := Check(cmd, "", role, false); err == nil {
 				t.Errorf("%s %q: allowed, want process substitution stdin block", role, cmd)

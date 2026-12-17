@@ -20,6 +20,9 @@ type stdinChannel struct {
 	group []string // T-2493: the part of hs inherited from enclosing groups (uvCheck forwards only this part)
 }
 
+// stdinAliases name the inherited stdin itself: a `<` redirect from one of them keeps the group's stdin (T-2493).
+var stdinAliases = set("/dev/stdin", "/dev/fd/0", "/proc/self/fd/0")
+
 // groupIn is the stdin a command inherits from the command groups around it (T-2493): the heredoc, here-string and
 // echo|printf|cat pipe texts of each enclosing { }, ( ), while/until/for/select … done, if … fi or case … esac, and
 // whether one of them reads a process substitution.
