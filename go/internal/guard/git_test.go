@@ -945,3 +945,74 @@ func TestXargsGitRebaseDifftool(t *testing.T) {
 		}
 	}
 }
+
+// T-1138, T-1143: gitRunners reads history-filter strings like other exec strings, and the diff tool option table
+// skips a following word only for the options the diff tool itself reads a value for.
+func TestGitRunnersFiltersAndDiffOptions(t *testing.T) {
+	f := newGitFix(t)
+	push := "git push origin main"
+	for _, cmd := range []string{
+		// T-1138
+		`git filter-branch --tree-filter '` + push + `' HEAD`,
+		`git filter-branch -f --msg-filter '` + push + `' HEAD`,
+		`git filter-branch --env-filter "$X" HEAD`,
+		`git filter-branch --index-filter`,
+		`git filter-branch --commit-filter 'eval $C' HEAD`,
+		`git filter-branch --setup '` + push + `' HEAD`,
+		`git filter-branch --tag-name-filter '` + push + `' -- --all`,
+		`git filter-branch --parent-filter=` + "'" + push + `' HEAD`,
+		// T-1143
+		`git difftool -O -x '` + push + `' HEAD`,
+		`git difftool -G -x '` + push + `' HEAD`,
+		`git difftool -Ix '-x` + push + `' HEAD`,
+		`git difftool -d -x '` + push + `'`,
+		`git difftool -It -x '` + push + `' HEAD`,
+		`git difftool -yIt -x '` + push + `' HEAD`,
+		`git difftool --tool -t -x '` + push + `' HEAD`,
+		`git difftool --tool -- -x '` + push + `' HEAD`,
+		`git difftool --tool --extcmd '-x` + push + `' HEAD`,
+		`git rebase --onto -s -x '` + push + `' HEAD~1`,
+		`printf x | xargs git filter-branch`,
+		`git rebase --whitespace -s -x '` + push + `' HEAD~1`,
+		`git rebase --empty -s -x '` + push + `' HEAD~1`,
+		`git filter-branch -d $X HEAD`,
+		`git filter-branch --original * HEAD`,
+		`git filter-branch --msg-filter cat* HEAD`,
+		`git filter-branch --tree-filter bash\ x* HEAD`,
+		`git filter-branch --tree-filter 'cat '* HEAD`,
+		`git filter-branch --setup 'cd ~/.config' --tree-filter 'rm -rf factory' HEAD`,
+		`git filter-branch --setup 'alias c=git' --msg-filter 'c push origin main' HEAD`,
+		`git filter-branch --setup "al''ias c=git" --msg-filter 'c push origin main' HEAD`,
+		`git filter-branch --setup 'true \' --env-filter '` + push + `' HEAD`,
+		`git filter-branch --env-filter 'rm -rf .config/factory' --tree-filter 'cd ~' HEAD`,
+		`git filter-branch --env-filter "GIT_EDITOR='` + push + `' git_editor" HEAD`,
+		`git filter-branch -f --setup "filter_env='` + push + `'" HEAD`,
+		`git filter-branch -f --env-filter 'for filter_tree in sh; do :; done' HEAD`,
+		`git filter-branch -f --env-filter 'x=1' HEAD`,
+		`git filter-branch -f --msg-filter sh HEAD`,
+		`git filter-branch -f --commit-filter 'bash -s' HEAD`,
+		`git filter-branch -f -d ` + f.home + `/roles --msg-filter cat HEAD`,
+		`git filter-branch -f --msg-filter 'tr a b; . /dev/stdin' HEAD`,
+		`git filter-branch --index-filter 'git rm --cached --ignore-unmatch *.log' HEAD`,
+		`git --attr-source HEAD filter-branch --tree-filter '` + push + `' HEAD`,
+	} {
+		err := f.check(cmd, f.wt, "coder")
+		if err == nil || IsDelegate(err) {
+			t.Errorf("%q: allowed, want block", cmd)
+		}
+	}
+	for _, cmd := range []string{
+		"git filter-branch --msg-filter cat HEAD",
+		"git filter-branch -f --msg-filter 'sed s/a/b/' HEAD",
+		"git filter-branch -f --subdirectory-filter sub HEAD",
+		"git difftool -t vimdiff HEAD",
+		"git difftool -y -x 'diff -u' HEAD",
+		"git difftool -O order.txt -x ./x.sh HEAD",
+		"git difftool --tool vimdiff -x ./x.sh HEAD",
+		"git rebase --onto main -x ./x.sh HEAD~1",
+		"git filter-branch --index-filter 'git rm --cached --ignore-unmatch secret.log' HEAD",
+		`git rebase -x 'go test ./... -run "Test*"' HEAD~1`,
+	} {
+		f.allowed(t, cmd, f.wt, "coder")
+	}
+}
