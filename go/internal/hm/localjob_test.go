@@ -469,15 +469,21 @@ func TestLocalCIJobOnRunMachine(t *testing.T) {
 	if st, _, err := r.ciJobState(j); err != nil || st != jobRunning || r.jobPID(j) != pid {
 		t.Fatalf("%s %v, pid %d want %d", st, err, r.jobPID(j), pid)
 	}
-	// a start whose answer was lost leaves a queued record: it is forgotten only once the machine confirms the end
+	// A legacy record can have neither start time nor PID. Regaining connectivity
+	// alone cannot establish that its old wrapper has stopped.
 	j.Started, j.StartLost = time.Time{}, true
 	r.SSH = func(string, string, time.Duration, string) (int, string, string) { return sshFailed, "", "no route" }
 	if r.dropCIJob(j) {
 		t.Fatal("dropped without the machine")
 	}
 	r.SSH = up
-	if !r.dropCIJob(j) || len(r.ciJobs()) != 0 {
-		t.Fatalf("jobs %v", r.ciJobs())
+	if r.dropCIJob(j) || len(r.ciJobs()) != 1 {
+		t.Fatal("dropped without a reconciled launch")
+	}
+	// The fixture has the original launcher receipt for teardown.
+	j.Started, j.StartLost, j.PID = time.Now(), false, pid
+	if !r.dropCIJob(j) {
+		t.Fatal("cannot clean up the confirmed wrapper")
 	}
 	waitFor(t, "the lost start to end", func() bool { return syscall.Kill(pid, 0) != nil || zombie(pid) })
 
@@ -488,12 +494,12 @@ func TestLocalCIJobOnRunMachine(t *testing.T) {
 		}
 		return up(machine, stdin, d, script)
 	}
-	if _, err := request(); !errors.Is(err, errLocalCIMachine) || !theJob(t, r, "T-0001").StartLost {
+	if _, err := request(); !errors.Is(err, errLocalCIRunning) || !theJob(t, r, "T-0001").StartLost {
 		t.Fatalf("%v", err)
 	}
 	r.SSH = up
-	if !r.dropCIJob(theJob(t, r, "T-0001")) {
-		t.Fatal("not dropped")
+	if r.dropCIJob(theJob(t, r, "T-0001")) {
+		t.Fatal("a missing PID cannot rule out a late launch")
 	}
 }
 
@@ -1313,6 +1319,89 @@ func TestCIQueueLegacyStartFailureReason(t *testing.T) {
 	lines := strings.Join(r.CIQueue(time.Now()), "\n")
 	if !strings.Contains(lines, ": start failed: clone failed no checkout") {
 		t.Fatalf("lost recorded start failure: %s", lines)
+	}
+}
+
+func TestCIStartLostLegacyKeepsSlot(t *testing.T) {
+	r, _ := testRunner(t, "")
+	now := time.Now()
+	for _, task := range []string{"T-0001", "T-0002"} {
+		j := &ciJob{Task: task, Head: headA, Machine: "w1", Queued: now, StartLost: task == "T-0001"}
+		if err := r.saveCIJob(j); err != nil {
+			t.Fatal(err)
+		}
+	}
+	calls := 0
+	r.SSH = func(string, string, time.Duration, string) (int, string, string) {
+		calls++
+		return 0, "done 0", "" // even a result file without launch identity is insufficient
+	}
+	r = restarted(r)
+	for range 3 {
+		schedule(r)
+	}
+	j := theJob(t, r, "T-0001")
+	if st, _, _ := r.ciJobState(j); st != jobUnknown || !j.StartLost || !j.Started.IsZero() || j.PID != 0 {
+		t.Errorf("legacy job: %s %+v", st, j)
+	}
+	if next := theJob(t, r, "T-0002"); !strings.Contains(next.Reason, "slots full") || !next.Started.IsZero() {
+		t.Errorf("slot was released: %+v", next)
+	}
+	if r.gateRunning("w1") == "" || r.dropCIJob(j) || calls != 0 {
+		t.Errorf("cleanup must preserve the uncertain job, remote calls=%d", calls)
+	}
+	if events := mainEvents(t, r, "ci_gate.start_held"); len(events) != 1 || events[0].Data["state"] != "launch unknown" {
+		t.Errorf("want one transition, got %+v", events)
+	}
+}
+
+func TestCIStartDefinitiveCheckoutErrorIsRetryable(t *testing.T) {
+	f := newLocalCIFake(t, "none", "make test")
+	git := f.r.Tools.Git
+	f.r.Tools.Git = func(dir string, args ...string) (int, string, string) {
+		if args[0] == "worktree" && args[1] == "add" {
+			return 128, "", "missing object"
+		}
+		return git(dir, args...)
+	}
+	f.r.gated(f.run)
+	if f.run.State != Gated || f.run.CIRounds != 0 || f.run.LocalCI != nil || len(f.gateAt) != 0 ||
+		!strings.Contains(f.run.MergeHold, "missing object") || len(f.r.ciJobs()) != 0 {
+		t.Fatalf("checkout error: state %s hold %q, jobs %d", f.run.State, f.run.MergeHold, len(f.r.ciJobs()))
+	}
+	f.r.Tools.Git, f.run.CI = git, nil
+	f.r.gated(f.run)
+	if strings.Join(f.gateAt, ",") != headA || f.run.JudgeHead != headA {
+		t.Fatalf("after recovery: gate runs %v, judge %s", f.gateAt, f.run.JudgeHead)
+	}
+}
+
+func TestCIStartUnknownBlocksReplacement(t *testing.T) {
+	f := newLocalCIFake(t, "none", "make test")
+	for _, j := range []*ciJob{
+		{Task: f.run.Task, Head: headA, StartLost: true},
+		{Task: f.run.Task, Head: headA, StartLost: true, Review: true, Dropped: true},
+		{Task: "main-www", Main: "www", Head: headA, StartLost: true},
+	} {
+		if err := f.r.saveCIJob(j); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.r.requestCIJob(f.run, headC, "new", time.Minute, f.r.logDir(f.run), true); !errors.Is(err, errLocalCIRunning) {
+		t.Fatal(err)
+	}
+	if _, _, done, err := f.r.reviewJob(f.run, headC, "new", time.Minute); done || !errors.Is(err, errLocalCIRunning) {
+		t.Fatalf("review done %v, err %v", done, err)
+	}
+	f.mergeRun("7", headC)
+	jobs := f.r.ciJobs()
+	if len(jobs) != 3 || len(f.gateAt) != 0 {
+		t.Fatalf("jobs %v, gate runs %v", jobs, f.gateAt)
+	}
+	for _, j := range jobs {
+		if !j.StartLost || j.Head != headA {
+			t.Fatalf("replaced unresolved job %+v", j)
+		}
 	}
 }
 

@@ -156,6 +156,9 @@ func (s *obsServer) loadModels(f ObsFilter, withSummary bool) (*Obs, *Obs, []Obs
 		full = BuildObs(evs, ObsFilter{}, me, usage, o.Now)
 		full.UsageRead, full.Machines = read, o.Machines
 	}
+	if err := s.r.reconcileObs(o, full); err != nil {
+		return nil, nil, nil, err
+	}
 	return o, full, listed, nil
 }
 

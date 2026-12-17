@@ -411,6 +411,9 @@ func TestGoldenConstants(t *testing.T) {
 	for name, got := range tuples {
 		var w []string
 		want(name, &w)
+		if name == "PERSIST_NAMES" { // T-2496 adds three names the Python guard never had
+			w = append(w, ".bash_login", ".zlogin", ".zlogout")
+		}
 		if !reflect.DeepEqual(got, w) {
 			t.Errorf("%s: got %q, want %q", name, got, w)
 		}

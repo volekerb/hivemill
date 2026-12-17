@@ -46,14 +46,17 @@ func rejectedAfter(t *testing.T, before func(*rejectedFake)) *rejectedFake {
 		}
 		return rc, out, errs
 	}
+	trustFixtureHome(t, f.r.Env)
+	hc := &fakeHC{}
 	f.r.Tools.HC = func(args ...string) (int, string, string) {
 		switch args[0] {
 		case "run":
 			f.judges++
+			hc.terms = []Terminal{{Name: flagValues(args, "--name")[0], State: "live", Agent: "claude-code", Status: "idle"}}
 		case "send":
 			f.prompts = append(f.prompts, args[2])
 		}
-		return 0, `{"terminals":[]}`, ""
+		return hc.hc(args...)
 	}
 	dir := filepath.Join(f.r.Env.Home, "roles", "hivemill")
 	for _, d := range []string{dir, filepath.Join(f.run.Worktree, ".hivemill")} {
@@ -61,8 +64,7 @@ func rejectedAfter(t *testing.T, before func(*rejectedFake)) *rejectedFake {
 			t.Fatal(err)
 		}
 	}
-	for _, p := range []string{filepath.Join(dir, "task-judge.json.in"), filepath.Join(dir, "task-judge.md"),
-		filepath.Join(f.r.Env.UserHome, ".claude.json"), filepath.Join(f.run.Worktree, ".hivemill", "findings.json")} {
+	for _, p := range []string{filepath.Join(dir, "task-judge.json.in"), filepath.Join(dir, "task-judge.md"), filepath.Join(f.run.Worktree, ".hivemill", "findings.json")} {
 		if err := os.WriteFile(p, []byte("{}"), 0o600); err != nil {
 			t.Fatal(err)
 		}

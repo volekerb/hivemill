@@ -18,11 +18,12 @@ import (
 
 // Criterion is one acceptance criterion and the proof it names.
 type Criterion struct {
-	ID     int    `json:"id"`
-	Text   string `json:"text"`
-	Kind   string `json:"kind"`  // test | cmd | flow | manual | "" (none)
-	Proof  string `json:"proof"` // what follows "kind:"
-	Expect string `json:"expect,omitempty"`
+	ID         int    `json:"id"`
+	Text       string `json:"text"`
+	Kind       string `json:"kind"`  // test | cmd | flow | manual | "" (none)
+	Proof      string `json:"proof"` // what follows "kind:"
+	Expect     string `json:"expect,omitempty"`
+	RunnerOnly bool   `json:"runner_only,omitempty"`
 }
 
 var (
@@ -79,6 +80,9 @@ func Criteria(acceptance string) []Criterion {
 				}
 			}
 		}
+		if c.Kind == "cmd" || c.Kind == "test" {
+			c.Proof, c.RunnerOnly = strings.CutPrefix(c.Proof, "[runner] ")
+		}
 		out = append(out, c)
 	}
 	return out
@@ -115,6 +119,10 @@ func LintProblems(acceptance string) []string {
 			probs = append(probs, fmt.Sprintf("criterion %d is numbered twice", c.ID))
 		}
 		seen[c.ID] = true
+		if _, err := c.runnerProof(); err != nil {
+			probs = append(probs, fmt.Sprintf("criterion %d: %s", c.ID, err))
+			continue
+		}
 		switch {
 		case c.Kind == "":
 			probs = append(probs, fmt.Sprintf("criterion %d names no proof: add test:<name>, cmd:<command> => exit N, "+
@@ -307,6 +315,9 @@ func LiteralDollarProblems(acceptance string) []string {
 		shell := c.Kind == "cmd" || c.Kind == "test" && strings.ContainsAny(strings.TrimSpace(c.Proof), " \t")
 		if !shell {
 			continue
+		}
+		if proof, _ := c.runnerProof(); proof != nil {
+			continue // the anchor is part of a typed argv, never a shell command
 		}
 		word := literalDollar(c.Proof)
 		if word == "" {

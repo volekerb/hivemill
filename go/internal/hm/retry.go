@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // Retry in place (owner 2026-11-27): a failed task is fixed on its own branch and its own PR, never filed again as a
@@ -72,10 +73,32 @@ func (r *Runner) MayHavePR(t *Task) bool {
 func stoppedRun(x *Run) bool { return x.State == Cancelled && x.FailReason == "" }
 
 // stoppedOwnerHold also recognizes evidence retained by binaries predating HeldStop.
-// A retained merge block is ambiguous after stop, so leave it for the owner.
+// A retained merge block is ambiguous after stop, except for an exact local
+// CI progress message from this attempt before a judge ever ran.
 func stoppedOwnerHold(x *Run) bool {
-	return x.HeldStop || (x.State == Cancelled && (x.MergeHold != "" ||
+	return x.HeldStop || (x.State == Cancelled && ((x.MergeHold != "" && !stoppedCIWait(x)) ||
 		(strings.HasPrefix(x.FailReason, "merge blocked: ") && OwnerMerges(x.FailReason))))
+}
+
+// Local CI writes progress into MergeHold too. A stop preserves that text
+// after dropping the job. Only recognize the two plain messages written by
+// localjob.go, and only when the saved run corroborates the wait.
+func stoppedCIWait(x *Run) bool {
+	if !stoppedRun(x) || x.Outcome != "cancelled" || x.HeldStop || x.HeldAt != "" ||
+		x.HeldApproval != nil || x.JudgeHead != "" || x.JudgeRounds != 0 || len(x.Judges) != 0 ||
+		x.Head == "" || x.PRURL == "" {
+		return false
+	}
+	stamp, ok := strings.CutPrefix(x.MergeHold, "local CI queued since ")
+	if !ok {
+		stamp, ok = strings.CutPrefix(x.MergeHold, "local CI running since ")
+	}
+	when, err := time.Parse(time.RFC3339, stamp)
+	if !ok || err != nil || when.Format(time.RFC3339) != stamp {
+		return false
+	}
+	start, gate, end := parseTS(x.Dispatched), parseTS(x.Gated), parseTS(x.Ended)
+	return !start.IsZero() && !gate.Before(start) && !gate.After(end) && !when.Before(start) && !when.After(end)
 }
 
 // RefuseMergedPR refuses more work on a task whose PR already merged, also one merged outside the factory (L-060). It

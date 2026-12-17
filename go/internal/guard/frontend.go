@@ -61,7 +61,7 @@ var (
 	ScrubVars       = set("FACTORY_ROLE", "HERDR_PANE_ID")
 	IdentVars       = []string{"FACTORY_AGENT", "FACTORY_ROLE", "HERDR_PANE_ID"}
 	FactoryNames    = []string{"factory", "factory_cli.py", "factory_cli"}
-	PersistNames    = []string{".gitconfig", ".bashrc", ".zshrc", ".zshenv", ".profile", ".bash_profile", ".zprofile"}
+	PersistNames    = []string{".gitconfig", ".bashrc", ".zshrc", ".zshenv", ".profile", ".bash_profile", ".zprofile", ".bash_login", ".zlogin", ".zlogout"}
 	CfgWriters      = set("touch", "mkdir", "rmdir", "rm", "unlink", "shred", "truncate", "mv", "ln", "cp", "install", "tee",
 		"chmod", "chown", "chgrp", "chattr", "setfacl", "rsync", "dd", "patch", "mkfifo", "mknod")
 	CfgRemovers     = set("rm", "rmdir", "unlink", "shred")

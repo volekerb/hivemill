@@ -273,3 +273,107 @@ func TestCredentialRecoveryPreservesRunLimits(t *testing.T) {
 		t.Fatalf("recovery reset run limits: resumes=%d round=%d judge=%d ci=%d gate=%d total=%d stops=%d guard=%d judgeblocks=%d refreshes=%d reruns=%d", got.Resumes, got.Round, got.JudgeRounds, got.CIRounds, got.GateBlocks, got.GateBlocksTotal, got.BlockStops, got.GuardBlocks, got.JudgeBlocks, got.Refreshes, got.RerunFailures)
 	}
 }
+
+const signedInClaude = `{"loggedIn":true,"authMethod":"claude.ai"}`
+
+func isClaudeAuth(args []string) bool {
+	return len(args) > 0 && args[0] == "exec" && strings.HasSuffix(args[len(args)-1], "claude auth status")
+}
+
+func TestClaudeAuthAdmission(t *testing.T) {
+	for _, tc := range []struct {
+		name, machine string
+		rc            int
+		reply, want   string
+	}{
+		{"signed out", "worker-box", 1, `{"loggedIn":false,"email":"discard-me"}`, "auth_required"},
+		{"local signed out", "", 1, `{"loggedIn":false}`, "auth_required"},
+		{"timeout", "", 124, "", "unknown"},
+		{"missing executable", "worker-box", 127, "", "unknown"},
+		{"bad output", "", 0, "discard-me", "unknown"},
+		{"other method", "", 0, `{"loggedIn":true,"authMethod":"api_key"}`, "wrong_auth_method"},
+		{"signed in", "worker-box", 0, `{"loggedIn":true,"authMethod":"claude.ai"}`, ""},
+		{"local signed in", "", 0, `{"loggedIn":true,"authMethod":"claude.ai"}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, s, f := herdrRunner(t)
+			if _, err := s.db.Exec(`INSERT INTO config(key,value) VALUES('worker_gh_roles','coder'),('worker_gh_repos','org/repo')`); err != nil {
+				t.Fatal(err)
+			}
+			hc := r.Tools.HC
+			name, cwd := "claude-coder-login", t.TempDir()+"/with a space"
+			core := tc.machine
+			if core == "" {
+				core = "core-a"
+			}
+			probes := 0
+			r.Tools.HC = func(args ...string) (int, string, string) {
+				line := strings.Join(args, " ")
+				if args[0] == "exec" && strings.Contains(line, "claude auth status") {
+					probes++
+					for _, part := range []string{"--timeout 15", "--on " + core, "env -i", "HOME=" + r.Env.UserHome, "FACTORY_AGENT=" + name, cwd, "worker-credential session "} {
+						if !strings.Contains(line, part) {
+							t.Errorf("auth probe omitted %q", part)
+						}
+					}
+					return tc.rc, tc.reply, "discard-me"
+				}
+				return hc(args...)
+			}
+			r.SSH = func(string, string, time.Duration, string) (int, string, string) {
+				t.Fatal("login checked through SSH")
+				return 1, "", ""
+			}
+			_, err := r.StartSession(herdrTask(t, s), Launch{Role: "task", Name: name, Cwd: cwd, Model: "test", Effort: "medium", Machine: tc.machine, PromptFile: r.Env.Home + "/roles/hivemill/task.md", Kickoff: "do work"})
+			if tc.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "discard-me") || f.count("run") != 0 || f.count("send") != 0 || s.AgentRole(name) != "" {
+					t.Fatalf("refused login: err=%v, runs=%d, sends=%d, role=%q", err, f.count("run"), f.count("send"), s.AgentRole(name))
+				}
+			} else if err != nil || f.count("run") != 1 || f.count("send") != 1 {
+				t.Fatalf("allowed login: err=%v, runs=%d, sends=%d", err, f.count("run"), f.count("send"))
+			}
+			if probes != 1 {
+				t.Fatalf("got %d auth probes", probes)
+			}
+		})
+	}
+}
+
+func TestClaudeAuthCooldownAndRecovery(t *testing.T) {
+	r, s, f := herdrRunner(t)
+	run := herdrTask(t, s)
+	auth := Launch{Role: "task", Name: "claude-coder-a", Cwd: t.TempDir(), Model: "test", Effort: "medium", PromptFile: r.Env.Home + "/roles/hivemill/task.md"}
+	hc := r.Tools.HC
+	r.Tools.HC = func(args ...string) (int, string, string) {
+		if isClaudeAuth(args) {
+			return 0, `{"loggedIn":true,"authMethod":"api_key"}`, ""
+		}
+		return hc(args...)
+	}
+	expire := func() {
+		old, _ := json.Marshal(credentialFailure{At: time.Now().Add(-11 * time.Minute), Line: "wrong_auth_method"})
+		if err := s.SetMeta(claudeAuthKey(""), string(old)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := r.StartSession(run, auth); err == nil {
+			t.Fatal("unexpected auth method accepted")
+		}
+		expire()
+	}
+	alert, err := os.ReadFile(r.Env.AlertLog())
+	if err != nil || strings.Count(string(alert), "hivemill-claude-auth") != 1 || f.count("run") != 0 {
+		t.Fatalf("alerts %q, err=%v", alert, err)
+	}
+	if err := s.SetCfg("claude_auth_method", "api_key"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.StartSession(run, auth); err != nil {
+		t.Fatal(err)
+	}
+	var open int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM owner_alert_feed WHERE kind='hivemill-claude-auth' AND closed IS NULL`).Scan(&open); err != nil || open != 0 || s.Meta(claudeAuthKey("")) != "" || f.count("run") != 1 {
+		t.Fatalf("uncleared auth failure, open=%d err=%v", open, err)
+	}
+}

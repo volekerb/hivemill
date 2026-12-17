@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -31,14 +32,15 @@ type Finding struct {
 
 // Rerun is the gate's own run of one proof.
 type Rerun struct {
-	ID   int    `json:"id"`
-	Kind string `json:"kind"`
-	OK   *bool  `json:"ok"` // nil = not re-run (flow, manual)
-	Note string `json:"note"`
-	Log  string `json:"log,omitempty"`
-	rc   int    // of the proof's command; with out, what a run on the base commit is compared with
-	out  string
-	took time.Duration
+	ID      int           `json:"id"`
+	Kind    string        `json:"kind"`
+	OK      *bool         `json:"ok"` // nil = not re-run (flow, manual)
+	Note    string        `json:"note"`
+	Log     string        `json:"log,omitempty"`
+	Receipt *ProofReceipt `json:"receipt,omitempty"`
+	rc      int           // of the proof's command; with out, what a run on the base commit is compared with
+	out     string
+	took    time.Duration
 }
 
 // baseRunBudget caps the sum of the time limits of the proofs run again on the base commit, so that pass cannot push a
@@ -274,7 +276,7 @@ exit 1`, shlex.Quote(sid), max(since.Unix(), 0)))
 	return rc == 0
 }
 
-// CheckEvidence requires an evidence entry for every criterion id.
+// CheckEvidence requires an entry for each criterion the worker owns.
 func CheckEvidence(path string, crit []Criterion) []string {
 	b, err := os.ReadFile(path)
 	return parseEvidence(b, err, crit)
@@ -282,7 +284,10 @@ func CheckEvidence(path string, crit []Criterion) []string {
 
 func parseEvidence(b []byte, err error, crit []Criterion) []string {
 	if errors.Is(err, fs.ErrNotExist) {
-		return []string{"no .hivemill/evidence.json: map each criterion to its proof, command and exit code"}
+		if len(crit) > 0 && !slices.ContainsFunc(crit, func(c Criterion) bool { return !c.RunnerOnly }) {
+			return nil
+		}
+		return []string{"no .hivemill/evidence.json: map each worker criterion to its proof, command and exit code"}
 	}
 	var doc struct {
 		Criteria []struct {
@@ -304,7 +309,7 @@ func parseEvidence(b []byte, err error, crit []Criterion) []string {
 	}
 	var missing, internal []string
 	for _, c := range crit {
-		if !have[c.ID] {
+		if !c.RunnerOnly && !have[c.ID] {
 			missing = append(missing, strconv.Itoa(c.ID))
 		}
 		if pending[c.ID] && !externalCriterion(c) {
@@ -366,12 +371,26 @@ func (r *Runner) RerunProofs(run *Run, crit []Criterion, logdir string) []Rerun 
 // rerunProofs is RerunProofs with the place of the worktree: a clone-mode run's proofs run there over ssh, and the logs
 // are written here. limits, by criterion id, ends a proof sooner than proofTimeout (exit 124).
 func (r *Runner) rerunProofs(at place, run *Run, crit []Criterion, logdir string, limits ...map[int]time.Duration) []Rerun {
+	var head string
+	if len(limits) == 0 && r.Tools.Git != nil {
+		_, head, _ = at.git(run.Worktree, "rev-parse", "HEAD")
+	}
+	return r.runProofsAtHead(at, run, crit, logdir, head, limits...)
+}
+
+func (r *Runner) runProofsAtHead(at place, run *Run, crit []Criterion, logdir, head string, limits ...map[int]time.Duration) []Rerun {
 	defer r.holdGate(run)()
 	var out []Rerun
 	wt := run.Worktree
 	proofs := &proofRunner{r: r, run: run}
 	for _, c := range crit {
 		x := Rerun{ID: c.ID, Kind: c.Kind}
+		proof, err := c.runnerProof()
+		if err != nil {
+			x.OK, x.Note = new(bool), err.Error()
+			out = append(out, x)
+			continue
+		}
 		var argv []string
 		dir := wt
 		switch c.Kind {
@@ -397,14 +416,20 @@ func (r *Runner) rerunProofs(at place, run *Run, crit []Criterion, logdir string
 				continue
 			}
 		case "cmd":
-			// A successful output filter must not hide a command that never ran.
-			argv = []string{"bash", "-o", "pipefail", "-c", c.Proof}
+			if proof != nil {
+				dir, argv = proof.command(wt)
+			} else {
+				// A successful output filter must not hide a command that never ran.
+				argv = []string{"bash", "-o", "pipefail", "-c", c.Proof}
+			}
 		default:
 			argv = []string{"bash", "-c", c.Proof}
 		}
 		var rc int
 		var text string
 		limit := proofTimeout
+		x.Log = filepath.Join(logdir, fmt.Sprintf("proof-%d.log", c.ID))
+		x.Receipt = c.receipt(head)
 		began := time.Now()
 		if len(limits) > 0 && limits[0][c.ID] > 0 {
 			// The baseline checkout exists on this place, not on a proof fallback
@@ -413,12 +438,13 @@ func (r *Runner) rerunProofs(at place, run *Run, crit []Criterion, logdir string
 			rc, text = r.boundedProofAt(at, run, dir, limit, argv...)
 		} else if run.cloned() {
 			rc, text = at.sh(dir, proofTimeout, cleanEnv(), argv...)
+			r.logProof(run, x, at.machine, rc, began)
 		} else {
-			rc, text, limit = proofs.sh(c.ID, dir, argv)
+			rc, text, limit = proofs.sh(x, dir, argv)
 		}
 		x.rc, x.out, x.took = rc, text, time.Since(began)
-		x.Log = filepath.Join(logdir, fmt.Sprintf("proof-%d.log", c.ID))
-		_ = os.WriteFile(x.Log, []byte(text), 0o600)
+		x.Receipt.Exit = &rc
+		logErr := os.WriteFile(x.Log, []byte(text), 0o600)
 		ok := rc == 0
 		x.Note = fmt.Sprintf("exit %d", rc)
 		if c.Kind == "cmd" {
@@ -426,6 +452,19 @@ func (r *Runner) rerunProofs(at place, run *Run, crit []Criterion, logdir string
 			if ok && proofDidNotRun(c.Expect, rc, text) {
 				ok, x.Note = false, fmt.Sprintf("exit %d: the proof likely did not run (a command not found or not executable, "+
 					"a shell syntax error or an unset ${VAR:?}), so its output proves nothing", rc)
+			}
+		}
+		if proof != nil && ok {
+			if err := proof.verify(text); err != nil {
+				ok, x.Note = false, err.Error()
+			} else if logErr != nil {
+				ok, x.Note = false, "cannot record runner evidence: "+logErr.Error()
+			} else if len(limits) == 0 {
+				if !commitRe.MatchString(head) {
+					ok, x.Note = false, "runner proof has no verified HEAD"
+				} else if code, now, _ := at.git(wt, "rev-parse", "HEAD"); code != 0 || now != head {
+					ok, x.Note = false, "runner proof has no matching HEAD"
+				}
 			}
 		}
 		if rc == 124 {
@@ -877,7 +916,7 @@ func (r *Runner) Gate(run *Run) *GateRecord {
 		add("evidence", false, p)
 	}
 	if len(ev) == 0 {
-		rec.Reruns = r.rerunProofs(at, run, crit, logdir)
+		rec.Reruns = r.runProofsAtHead(at, run, crit, logdir, rec.Head)
 		onto := mb
 		if time.Since(started) > gateHookTimeout-baseRunBudget-2*time.Minute {
 			onto = "" // too late for a base pass: the Stop hook must still get the block
@@ -952,15 +991,20 @@ func (r *Runner) runFor(agent string) *Run {
 	return nil
 }
 
-func (r *Runner) noteSession(run *Run, sid, agent string) {
+func (r *Runner) noteSession(run *Run, sid, agent string) error {
 	if sid == "" {
-		return
+		return nil
 	}
 	role := "task"
 	if strings.Contains(agent, "judge") {
 		role = "judge"
 	}
-	_ = r.Store.AddSession(Session{SID: sid, Task: run.Task, Role: role, Agent: agent, Started: nowISO()})
+	session := Session{SID: sid, Task: run.Task, Role: role, Agent: agent, Started: nowISO()}
+	if r.totalBudgetOn() {
+		return r.recordBudgetSession(session)
+	}
+	_ = r.Store.AddSession(session)
+	return nil
 }
 
 // answerGuardStop handles a stop on a worker-guard block: it keeps the session going with the remedy (the run's first
@@ -1087,7 +1131,13 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 	if err != nil || run == nil || run.State != Working {
 		return err
 	}
-	r.noteSession(run, h.SessionID, r.Env.Actor)
+	if err := r.noteSession(run, h.SessionID, r.Env.Actor); err != nil {
+		r.fail(run, err.Error())
+		return nil
+	}
+	if r.stopTotalBudget(run) {
+		return nil
+	}
 	// Saved before the checks, so a hook that is killed leaves its start behind: idleWatch reads it.
 	run.HookStarted, run.IdleSince = nowISO(), ""
 	_ = r.Store.PutRun(run)
@@ -1346,6 +1396,8 @@ func (r *Runner) SessionHook(in io.Reader) error {
 	if run == nil || h.SessionID == "" {
 		return nil
 	}
-	r.noteSession(run, h.SessionID, r.Env.Actor)
+	if err := r.noteSession(run, h.SessionID, r.Env.Actor); err != nil {
+		return err
+	}
 	return r.Store.AgentSession(r.Env.Actor, h.SessionID)
 }
