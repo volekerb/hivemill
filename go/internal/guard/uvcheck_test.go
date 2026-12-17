@@ -2,6 +2,7 @@ package guard
 
 import (
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -129,6 +130,8 @@ func TestUvRunNestedAndStdinScanned(t *testing.T) {
 	heredoc := " <<'EOF'\n" + uvPyPush + "\nEOF"
 	literal := " <<< '" + uvPyPush + "'"
 	pipe := "echo '" + uvPyPush + "' | "
+	script := filepath.Join(t.TempDir(), "bad.sh")
+	writeFile(t, filepath.Dir(script), "bad.sh", "#!/bin/sh\ngit push origin main\n")
 	nested := []string{
 		"uv run --foo bar bash -c 'git push'",
 		"uv run --foo bar --baz qux sh -c 'git push origin main'",
@@ -152,6 +155,10 @@ func TestUvRunNestedAndStdinScanned(t *testing.T) {
 		"uv run --foo bar zsh -opipefail -c 'git push'",
 		"uv run --foo bar zsh -copipefail 'git push'",
 		"cd .git; uv run --foo bar bash -c 'cd /tmp'; echo x > config", // the cd stays in the nested shell
+		"uv run --foo bar mytool fish -C 'git push'",
+		"uv run --foo bar mytool fish --command 'git push'",
+		"uv run --foo bar mytool fish --command='git push'",
+		"uv run --foo bar " + script,
 	}
 	stdin := []string{
 		"uv run python3" + heredoc, "uv run python3 -" + heredoc, "uv run --with x -- python3" + heredoc,

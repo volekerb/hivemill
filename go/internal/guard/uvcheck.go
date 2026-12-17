@@ -100,17 +100,48 @@ func shellInline(rest []string, attached bool) (code string, ok bool) {
 	return rest[i], true
 }
 
-// uvShellInline checks the inline code of a nested shell in both readings of its option clusters, and reports whether
-// there was any. A cd in that code does not move the caller, as for a shell in cmd.
-func (a *Analyzer) uvShellInline(rest []string, depth int) (bool, error) {
-	gcwd, gdyn, ccwd, known, unres := a.gcwd, a.gdyn, a.ccwd, a.ccwdKnown, a.cwdUnres
-	found := false
-	for _, attached := range []bool{false, true} {
-		code, ok := shellInline(rest, attached)
-		if !ok {
+// fishInline returns the code fish runs from its arguments: the value of -c, -C, --command and --init-command, given
+// attached (--command=x) or as the next word, and the word after the options for a short cluster holding c or C.
+func fishInline(rest []string) []string {
+	var codes []string
+	for i := 0; i < len(rest); i++ {
+		x := rest[i]
+		if x == "--" || x == "" || x[0] != '-' {
+			break
+		}
+		if strings.HasPrefix(x, "--") {
+			for _, o := range []string{"--command", "--init-command"} {
+				if x == o && i+1 < len(rest) {
+					codes = append(codes, rest[i+1])
+				} else if strings.HasPrefix(x, o+"=") {
+					codes = append(codes, x[len(o)+1:])
+				}
+			}
 			continue
 		}
-		found = true
+		if strings.ContainsAny(x, "cC") && i+1 < len(rest) {
+			codes = append(codes, rest[i+1])
+		}
+	}
+	return codes
+}
+
+// uvShellInline checks the inline code of a nested shell in both readings of its option clusters (and, for fish, its
+// own inline options), and reports whether there was any. A cd in that code does not move the caller, as for a shell
+// in cmd.
+func (a *Analyzer) uvShellInline(rest []string, fish bool, depth int) (bool, error) {
+	gcwd, gdyn, ccwd, known, unres := a.gcwd, a.gdyn, a.ccwd, a.ccwdKnown, a.cwdUnres
+	var codes []string
+	for _, attached := range []bool{false, true} {
+		if code, ok := shellInline(rest, attached); ok {
+			codes = append(codes, code)
+		}
+	}
+	if fish {
+		codes = append(codes, fishInline(rest)...)
+	}
+	found := len(codes) > 0
+	for _, code := range codes {
 		err := a.script(code, depth)
 		a.gcwd, a.gdyn, a.ccwd, a.ccwdKnown, a.cwdUnres = gcwd, gdyn, ccwd, known, unres
 		if err != nil {
@@ -178,16 +209,17 @@ func (a *Analyzer) uvCheck(name string, rest []string, depth int, piped, inLoose
 		inline := false
 		if unsure && k > i && in(Shells, base) {
 			var err error
-			if inline, err = a.uvShellInline(cand[1:], depth+1); err != nil {
+			if inline, err = a.uvShellInline(cand[1:], base == "fish", depth+1); err != nil {
 				return err
 			}
 		}
 		again := false
-		if starts[k] && (base == "uv" || base == "uvx") {
+		if starts[k] && (cand[0] == "uv" || cand[0] == "uvx") {
 			n := len(uvInner(base, cand[1:]))
 			again, nested[n] = nested[n], true
 		}
-		if !inline && !again && starts[k] && (in(Shells, base) || in(Wrappers, base) || base == "uv" || base == "uvx") {
+		if !inline && !again && starts[k] && (in(Shells, base) || in(Wrappers, base) || base == "uv" || base == "uvx" ||
+			strings.Contains(cand[0], "/")) {
 			if err := a.cmd(cand, depth+1, piped, inLoose, hstrs, assigns, &ch); err != nil {
 				return err
 			}
