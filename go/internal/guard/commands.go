@@ -2129,15 +2129,22 @@ func (a *Analyzer) downloadTargets(name string, args []string, stdin stdinChanne
 			joinBytes += (len(outs)+1)*(len(expand(d))+2) + namesBytes
 		}
 	}
-	if !budget.take(joinN, joinBytes) { // too many to check: refuse, keeping in one directory the names the substitution scan reads
-		verdict, dirs, byURL = downloadTooMany, dirs[:1], false
-		var keep []string
+	if !budget.take(joinN, joinBytes) { // too many to check: refuse, keeping what the substitution scan reads
+		verdict = downloadTooMany // the first directory, each one built by a substitution, those names and one plain name
+		keepDirs, keep, plain := dirs[:1], []string(nil), false
+		for _, d := range dirs[1:] {
+			if strings.ContainsAny(d, "$`") {
+				keepDirs = append(keepDirs, d)
+			}
+		}
 		for _, f := range outs {
 			if strings.ContainsAny(f, "$`") {
 				keep = append(keep, f)
+			} else if !plain {
+				keep, plain = append(keep, f), true
 			}
 		}
-		outs = keep
+		dirs, outs = keepDirs, keep
 	}
 	for _, d := range dirs {
 		if byURL {

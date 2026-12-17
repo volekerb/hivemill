@@ -967,9 +967,22 @@ func TestDownloadExpansionPerCommand(t *testing.T) {
 		// over the budget, the substitution names stay for the scan of text that may never run
 		a := &Analyzer{Role: "coder"}
 		words := []string{"--output-dir", "a", "--output-dir", "b", "--output-dir", "c", "-o", "$(echo ~/.bashrc)", "-O", "https://h/" + group(400, "b")}
+		has := func(raw []string, s string) bool {
+			for _, r := range raw {
+				if strings.Contains(r, s) {
+					return true
+				}
+			}
+			return false
+		}
 		raw, v := a.downloadTargets("curl", words, stdinChannel{})
-		if v != downloadTooMany || len(raw) != 1 || !strings.Contains(raw[0], "$(echo ~/.bashrc)") {
+		if v != downloadTooMany || len(raw) > 4 || !has(raw, "a/$(echo ~/.bashrc)") {
 			t.Errorf("over the budget: %v, %q", v, raw)
+		}
+		words = []string{"-O", "https://h/" + group(400, "b"), "--output-dir", "/tmp/a", "--output-dir", "/tmp/b", "--output-dir", "$(echo ~)/.config/git"}
+		raw, v = a.downloadTargets("curl", words, stdinChannel{})
+		if v != downloadTooMany || len(raw) > 4 || !has(raw, "$(echo ~)/.config/git/a") {
+			t.Errorf("over the budget, a directory from a substitution: %v, %q", v, raw)
 		}
 	})
 
