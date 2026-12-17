@@ -958,8 +958,8 @@ func (a *Analyzer) cfgInScratch(word string) bool {
 }
 
 // gitRunners is a port of Analyzer.git_runners (T-0908): a coder's git may run a command through submodule foreach,
-// rebase -x/--exec, bisect run and difftool -x/--extcmd. The inner command is checked as bash -c <inner> would be;
-// a missing, dynamic or unparseable inner command is refused. Coder only.
+// rebase -x/--exec, bisect run, difftool -x/--extcmd and the filter-branch filter strings (T-1138). The inner command
+// is checked as bash -c <inner> would be; a missing, dynamic or unparseable inner command is refused. Coder only.
 func (a *Analyzer) gitRunners(rest []string, depth int) error {
 	if a.Role != "coder" {
 		return nil
@@ -1008,9 +1008,57 @@ func (a *Analyzer) gitRunners(rest []string, depth int) error {
 		}
 		return a.gitInner("git "+sub+" "+word, inner, depth, sub == "bisect")
 	case "rebase":
-		return a.gitExecOpts(sub, args, 'x', "--exec", "XsCS", depth)
+		return a.gitExecOpts(sub, args, 'x', "--exec", "XsCS", "", "", depth)
 	case "difftool":
-		return a.gitExecOpts(sub, args, 'x', "--extcmd", "tOSG", depth)
+		// T-1143: difftool reads a value only for its own -t and -x. Any other short option goes to git diff whole,
+		// and the word after it is read again by difftool, so -O, -S and -G end their group without taking it.
+		return a.gitExecOpts(sub, args, 'x', "--extcmd", "t", "OSG", "dyg", depth)
+	case "filter-branch":
+		return a.gitFilterBranch(args, depth)
+	}
+	return nil
+}
+
+// filterBranchCmds are the filter-branch options whose value the script evaluates as shell code.
+var filterBranchCmds = set("--setup", "--env-filter", "--tree-filter", "--index-filter", "--parent-filter",
+	"--msg-filter", "--commit-filter", "--tag-name-filter")
+
+// gitFilterBranch checks each filter-branch filter string as an inner command (T-1138). It follows the option loop
+// of git-filter-branch.sh: -f, --force, --prune-empty and --remap-to-ancestor take no value, every other option takes
+// the next word, and the first word that is not an option ends the options. A dynamic option word could become a
+// filter, so it is refused.
+func (a *Analyzer) gitFilterBranch(args []string, depth int) error {
+	k := 0
+	for k < len(args) {
+		tok := args[k]
+		k++
+		if IsDynamic(tok, true) || hasGlob(tok) {
+			return blockf("git filter-branch " + pyRepr(tok) + ": the option is dynamic and could be a filter that runs a command; write it literally")
+		}
+		if tok == "--" || !strings.HasPrefix(tok, "-") {
+			return nil
+		}
+		if tok == "-f" || tok == "--force" || tok == "--prune-empty" || tok == "--remap-to-ancestor" {
+			continue
+		}
+		name, val, hasEq := strings.Cut(tok, "=")
+		if !hasEq {
+			val = ""
+			if k < len(args) {
+				val = args[k]
+				k++
+			}
+		}
+		if !in(filterBranchCmds, name) {
+			continue
+		}
+		words := []string(nil)
+		if val != "" {
+			words = []string{val}
+		}
+		if err := a.gitInner("git filter-branch "+name, words, depth, false); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -1043,7 +1091,11 @@ func (a *Analyzer) gitInner(what string, words []string, depth int, quote bool) 
 	return nil
 }
 
-func (a *Analyzer) gitExecOpts(sub string, args []string, short byte, long, valued string, depth int) error {
+// gitExecOpts finds the exec option of sub. valued lists the short options whose value ends their group or, at the
+// end of it, takes the next word; ends lists short options that end their group without taking a word. When known is
+// not empty, a short option outside known, valued and short makes git pass the rest of the group on unread, so an
+// exec letter after it takes no word: its value is checked, and the next word is still read as an option.
+func (a *Analyzer) gitExecOpts(sub string, args []string, short byte, long, valued, ends, known string, depth int) error {
 	k := 0
 	for k < len(args) {
 		tok := args[k]
@@ -1073,6 +1125,7 @@ func (a *Analyzer) gitExecOpts(sub string, args []string, short byte, long, valu
 			continue
 		}
 		if strings.HasPrefix(tok, "-") && len(tok) > 1 {
+			unread := false
 			for n := 1; n < len(tok); n++ {
 				c := tok[n]
 				if c == short {
@@ -1080,7 +1133,9 @@ func (a *Analyzer) gitExecOpts(sub string, args []string, short byte, long, valu
 					if val == "" {
 						if k < len(args) {
 							val = args[k]
-							k++
+							if !unread {
+								k++
+							}
 						} else {
 							val = ""
 						}
@@ -1099,6 +1154,12 @@ func (a *Analyzer) gitExecOpts(sub string, args []string, short byte, long, valu
 						k++
 					}
 					break
+				}
+				if strings.ContainsRune(ends, rune(c)) {
+					break
+				}
+				if known != "" && !strings.ContainsRune(known, rune(c)) {
+					unread = true
 				}
 			}
 			continue

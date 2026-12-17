@@ -945,3 +945,41 @@ func TestXargsGitRebaseDifftool(t *testing.T) {
 		}
 	}
 }
+
+// T-1138, T-1143: gitRunners reads history-filter strings like other exec strings, and the diff tool option table
+// skips a following word only for the options the diff tool itself reads a value for.
+func TestGitRunnersFiltersAndDiffOptions(t *testing.T) {
+	f := newGitFix(t)
+	push := "git push origin main"
+	for _, cmd := range []string{
+		// T-1138
+		`git filter-branch --tree-filter '` + push + `' HEAD`,
+		`git filter-branch -f --msg-filter '` + push + `' HEAD`,
+		`git filter-branch --env-filter "$X" HEAD`,
+		`git filter-branch --index-filter`,
+		`git filter-branch --commit-filter 'eval $C' HEAD`,
+		`git filter-branch --setup '` + push + `' HEAD`,
+		`git filter-branch --tag-name-filter '` + push + `' -- --all`,
+		`git filter-branch --parent-filter=` + "'" + push + `' HEAD`,
+		// T-1143
+		`git difftool -O -x '` + push + `' HEAD`,
+		`git difftool -G -x '` + push + `' HEAD`,
+		`git difftool -Ix '-x` + push + `' HEAD`,
+		`git difftool -d -x '` + push + `'`,
+	} {
+		err := f.check(cmd, f.wt, "coder")
+		if err == nil || IsDelegate(err) {
+			t.Errorf("%q: allowed, want block", cmd)
+		}
+	}
+	for _, cmd := range []string{
+		"git filter-branch --msg-filter cat HEAD",
+		"git filter-branch -f --msg-filter 'sed s/a/b/' HEAD",
+		"git filter-branch -f --subdirectory-filter sub HEAD",
+		"git difftool -t vimdiff HEAD",
+		"git difftool -y -x 'diff -u' HEAD",
+		"git difftool -O order.txt -x ./x.sh HEAD",
+	} {
+		f.allowed(t, cmd, f.wt, "coder")
+	}
+}
