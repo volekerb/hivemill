@@ -731,12 +731,14 @@ func (s *SQLite) Runs() ([]Run, error) {
 	return s.queryRuns(`SELECT task,data FROM hm_runs ORDER BY task`)
 }
 
+const openRunWhere = `state IN ('` + Working + `','` + Gated + `','` + Judging + `','` + Judged +
+	`','` + Merging + `','` + Held + `') OR (state='` + Failed + `' AND json_extract(data,'$.FailReason') LIKE 'merge blocked: %')`
+
 // OpenRuns is Runs without the finished ones: every run that is Active or heldForOwner (a held run, and a failed one
 // whose merge waits for the owner), in task order. Only those rows' JSON is decoded; the state column is the one PutRun
 // writes with the record.
 func (s *SQLite) OpenRuns() ([]Run, error) {
-	runs, err := s.queryRuns(`SELECT task,data FROM hm_runs WHERE state IN ('` + Working + `','` + Gated + `','` + Judging + `','` + Judged +
-		`','` + Merging + `','` + Held + `') OR (state='` + Failed + `' AND json_extract(data,'$.FailReason') LIKE 'merge blocked: %') ORDER BY task`)
+	runs, err := s.queryRuns(`SELECT task,data FROM hm_runs WHERE ` + openRunWhere + ` ORDER BY task`)
 	if err != nil {
 		return nil, err
 	}
@@ -749,8 +751,8 @@ func (s *SQLite) OpenRuns() ([]Run, error) {
 	return out, nil
 }
 
-func (s *SQLite) queryRuns(query string) ([]Run, error) {
-	rows, err := s.db.Query(query)
+func (s *SQLite) queryRuns(query string, args ...any) ([]Run, error) {
+	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
