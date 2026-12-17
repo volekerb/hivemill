@@ -250,6 +250,8 @@ func TestArchiveProgramBeforeExtraction(t *testing.T) {
 		{"php", []string{"-z", "./e.so", "-l", "x.php"}, true}, {"php", []string{"-c", "php.ini", "-l", "x.php"}, true},
 		{"node", []string{"-c", "--run", "build"}, true}, {"node", []string{"--env-file=.env", "-c", "x.js"}, true},
 		{"ruby", []string{"-F", "w.rb", "-c"}, true},
+		{"python3", []string{"-i", "-m", "json.tool", "f"}, true}, {"nodejs-18", []string{"w.js"}, true}, {"pypy-3", []string{"w.py"}, true},
+		{"node", []string{"--experimental-default-config-file", "-c", "x.js"}, true}, {"deno", []string{"doc", "--html", "x.ts"}, true},
 	} {
 		if got := inlineInterpreter(c.name, c.args); got != c.want {
 			t.Errorf("inlineInterpreter(%q, %q) = %v, want %v", c.name, c.args, got, c.want)

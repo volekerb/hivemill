@@ -422,8 +422,8 @@ func pyProgram(args []string) (kind, module string) {
 	cluster:
 		for i := 1; i < len(rs); i++ {
 			switch rs[i] {
-			case 'c':
-				return "inline", ""
+			case 'c', 'i':
+				return "inline", "" // -i reads more code from stdin after the program
 			case 'm':
 				if i+1 < len(rs) {
 					return "module", string(rs[i+1:])
@@ -465,7 +465,8 @@ type runSpec struct {
 
 var runSpecs = map[string]runSpec{
 	"node": {code: set("-e", "-p", "-pe", "--eval", "--print", "-r", "--require", "--import", "--loader", "--experimental-loader",
-		"--run", "--build-snapshot", "--env-file", "--env-file-if-exists"),
+		"--run", "--build-snapshot", "--env-file", "--env-file-if-exists", "--experimental-default-config-file",
+		"--experimental-config-file", "--openssl-config", "--snapshot-blob"),
 		value: set("-C", "--input-type", "--stack-size", "--conditions"),
 		noRun: set("-c", "-v", "-h", "--check", "--version", "--help", "--v8-options", "-print", "-type")},
 	"ruby": {code: set("e", "r", "i"), value: set("I", "C", "E", "--encoding"), attached: set("x", "F"),
@@ -476,7 +477,7 @@ var runSpecs = map[string]runSpec{
 		value: set("t", "--docroot"),
 		noRun: set("l", "v", "h", "i", "m", "--syntax-check", "--version", "--help", "--info", "--modules"), cluster: true},
 	"lua":  {code: set("e", "l"), cluster: true}, // lua -v still runs a named script; -l loads a module
-	"deno": {value: set("-L", "--log-level"), noRun: set("-V", "-h", "--version", "--help"), subNoRun: set("info", "doc", "check", "types", "completions", "help")},
+	"deno": {value: set("-L", "--log-level"), noRun: set("-V", "-h", "--version", "--help"), subNoRun: set("info", "check", "types", "completions", "help")},
 	"bun":  {code: set("-e", "-p", "--eval", "--print", "-r", "--preload"), value: set("--cwd"), noRun: set("-v", "-h", "--version", "--help", "--revision")},
 }
 
@@ -487,6 +488,9 @@ func runFamily(name string) string {
 		return f
 	}
 	s := strings.TrimRight(strings.TrimSuffix(name, "\n"), "0123456789.-")
+	if f := inlineInterpFamily(s); f != "" {
+		return f // nodejs-18, pypy-3
+	}
 	if s == "luajit" {
 		return "lua"
 	}
