@@ -5,13 +5,59 @@ import "strings"
 // T-0789 (worker-guard.py:interp_inline_push): NO_PUSH_ROLES may not run inline interpreter code that names `git`
 // and `push` as words, or a gh write. Incomplete by design (defense in depth, string obfuscation beats it).
 
-// inlineCodeInterp ports INLINE_CODE_INTERPS.match: ^(python[\d.]*|perl|ruby|node|nodejs)$.
+// inlineCodeInterp ports INLINE_CODE_INTERPS.match: ^(python[\d.]*|perl|ruby|node|nodejs)$, widened (T-2522) to a
+// version suffix on every listed name and to pypy and jruby (rePrefixRunner names whose options match python or ruby).
+// The suffix is digits and dots only, so names that merely start like an interpreter (perldoc, nodemon) stay out.
 func inlineCodeInterp(name string) bool {
-	switch strings.TrimSuffix(name, "\n") {
-	case "php", "lua", "deno", "bun":
-		return false
+	return inlineInterpFamily(name) != ""
+}
+
+// inlineInterpFamily returns the interpreter whose options InterpArgs should use for name ("python", "perl", "ruby"
+// or "node"), or "" when name is not an inline-code interpreter.
+func inlineInterpFamily(name string) string {
+	s := strings.TrimSuffix(name, "\n")
+	for _, f := range [][2]string{{"python", "python"}, {"pypy", "python"}, {"perl", "perl"}, {"jruby", "ruby"},
+		{"ruby", "ruby"}, {"nodejs", "node"}, {"node", "node"}} {
+		if rest, ok := strings.CutPrefix(s, f[0]); ok && digitsDots(rest) {
+			return f[1]
+		}
 	}
-	return interpreterFull(name)
+	return ""
+}
+
+// digitsDots reports whether s holds only decimal digits and dots (the empty string included), as python[\d.]* does.
+func digitsDots(s string) bool {
+	for _, r := range s {
+		if r != '.' && !isDecimal(r) {
+			return false
+		}
+	}
+	return true
+}
+
+// versionedInterpNoPush runs the no-push inline-code and stdin scans for the inline-code interpreter names that the
+// interpreterFull dispatch in cmd never reaches (a version suffix, pypy, jruby). Names interpreterFull accepts are
+// scanned there and skipped here.
+func (a *Analyzer) versionedInterpNoPush(name string, rest []string, ch stdinChannel) error {
+	if interpreterFull(name) || !inlineCodeInterp(name) {
+		return nil
+	}
+	if err := a.interpInlinePush(name, rest); err != nil {
+		return err
+	}
+	if !stdinProgram(name, rest) {
+		return nil
+	}
+	scan := append([]string(nil), ch.hs...)
+	if ch.piped && ch.pipe != "" {
+		scan = append(scan, ch.pipe)
+	}
+	for _, h := range scan {
+		if err := a.stdinScan(name, h); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // hasWordToken reports whether w occurs in s with a \b on both sides (re.search(r"\bw\b"), case-sensitive).
@@ -802,8 +848,8 @@ func (a *Analyzer) interpInlinePush(name string, rest []string) error {
 		return nil
 	}
 	iname := name
-	if name == "nodejs" {
-		iname = "node"
+	if !strings.HasSuffix(name, "\n") { // a trailing newline keeps the unknown-options parse, which scans more words
+		iname = inlineInterpFamily(name)
 	}
 	_, ci, unknown := InterpArgs(iname, rest)
 	looksLikeCode := func(x string) bool { return hasSpace(x) || strings.ContainsAny(x, "\"'();") }
