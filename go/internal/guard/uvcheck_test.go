@@ -170,6 +170,8 @@ func TestUvRunNestedAndStdinScanned(t *testing.T) {
 		"uv run --foo bar mytool fish -p x -c 'git push'",
 		"uv run --foo bar mytool fish --comm 'git push'",
 		"uv run --foo bar mytool fish -C 'echo \\' -c 'git push'",
+		"uv run --foo bar fish -c 'git push' -c true",
+		"uv run --foo bar mytool fish --command 'git push' --command=true",
 		"uv run --foo bar eval 'git push'",
 	}
 	stdin := []string{
@@ -185,6 +187,7 @@ func TestUvRunNestedAndStdinScanned(t *testing.T) {
 	}
 	allowed := []string{
 		"uv run --foo bar mytool fish -C true -c 'echo hi'",
+		"uv run --compile python3 -c 'print(1)'",
 		"uv run --foo bar bash -c 'git status'",
 		"uv run --foo bar bash <<< 'echo hi'",
 		"uv run --cache-dir /tmp/c bash -euo pipefail -c 'git status'",

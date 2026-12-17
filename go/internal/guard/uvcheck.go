@@ -18,7 +18,7 @@ var uvFlags = set("-q", "--quiet", "-v", "--verbose", "-n", "--no-cache", "--no-
 	"--reinstall", "-m", "--module", "-s", "--script", "--gui-script", "--no-editable", "--no-default-groups",
 	"--managed-python", "--no-managed-python", "--no-python-downloads", "--native-tls", "--no-build", "--no-binary",
 	"--no-build-isolation", "--no-sources", "--no-install-project", "--no-install-workspace", "--no-install-local",
-	"--compile-bytecode", "--all-packages", "--inexact", "--preview", "--no-preview", "--system-certs",
+	"--compile-bytecode", "--compile", "--show-resolution", "--all-packages", "--inexact", "--preview", "--no-preview", "--system-certs",
 	"--no-installer-metadata")
 
 // uvNoValue reports whether the option x leaves the next word alone: a known flag, a cluster of the short flags
@@ -128,10 +128,10 @@ func fishLong(x string) string {
 	return x
 }
 
-// fishInline returns the code fish runs from its arguments: the init commands (-C, --init-command) and the main
+// fishInline returns the code fish runs from its arguments: the init commands (-C, --init-command) and every main
 // command (-c, --command), each given attached (--command=x, -cx) or as the next word. main is false when fish reads
 // its program from a file or stdin.
-func fishInline(rest []string) (init []string, cmd string, main bool) {
+func fishInline(rest []string) (init []string, cmds []string, main bool) {
 	for i := 0; i < len(rest); i++ {
 		x := rest[i]
 		if x == "--" || x == "" || x[0] != '-' {
@@ -155,7 +155,7 @@ func fishInline(rest []string) (init []string, cmd string, main bool) {
 				if !eq {
 					v = val("")
 				}
-				cmd, main = v, true
+				cmds, main = append(cmds, v), true
 			case name == "--init-command":
 				if !eq {
 					v = val("")
@@ -174,7 +174,7 @@ func fishInline(rest []string) (init []string, cmd string, main bool) {
 		for j := 1; j < len(x); j++ { // a short cluster: the first c, C, d, o or f takes the rest or the next word
 			switch x[j] {
 			case 'c':
-				cmd, main = val(x[j+1:]), true
+				cmds, main = append(cmds, val(x[j+1:])), true
 			case 'C':
 				init = append(init, val(x[j+1:]))
 			case 'd', 'o', 'f', 'p', 'D':
@@ -187,7 +187,7 @@ func fishInline(rest []string) (init []string, cmd string, main bool) {
 			break cluster
 		}
 	}
-	return init, cmd, main
+	return init, cmds, main
 }
 
 // uvShellInline checks the inline code of a nested shell in both readings of its option clusters (for fish: its init
@@ -196,9 +196,9 @@ func fishInline(rest []string) (init []string, cmd string, main bool) {
 func (a *Analyzer) uvShellInline(rest []string, fish bool, depth int) (bool, error) {
 	found := false
 	if fish {
-		init, cmd, main := fishInline(rest)
+		init, cmds, main := fishInline(rest)
 		if main {
-			init = append(init, cmd)
+			init = append(init, cmds...)
 		}
 		if len(init) > 0 { // each is parsed on its own, in one shared state
 			restore := a.saveShellState()
