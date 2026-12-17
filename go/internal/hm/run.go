@@ -1230,11 +1230,12 @@ func (r *Runner) gated(run *Run) {
 		}
 		run.Head, run.MergeHold = pr.HeadRefOid, ""
 		r.ciPolled(run, now)
-		conflict := pr.Mergeable == "CONFLICTING" // only a judge-only eval gets here with a conflict
+		// only a judge-only eval gets here with a conflict; an UNKNOWN read while GitHub recomputes keeps the last one
+		conflict := pr.Mergeable == "CONFLICTING" || pr.Mergeable != "MERGEABLE" && run.CI.Conflict != 0
 		switch {
-		case !conflict:
+		case pr.Mergeable == "MERGEABLE":
 			run.CI.Conflict = 0
-		case run.CI.Conflict == 0:
+		case conflict && run.CI.Conflict == 0:
 			run.CI.Conflict = now.Unix()
 		}
 		if r.regateMovedHead(run, pr.HeadRefOid, now) {

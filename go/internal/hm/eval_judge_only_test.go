@@ -149,9 +149,16 @@ func TestEvalJudgeOnlyConflict(t *testing.T) {
 	if w.run.CI.Conflict == 0 {
 		t.Fatal("the conflict wait has no start")
 	}
+	// an UNKNOWN read while GitHub recomputes mergeability keeps the conflict and its wait
+	w.mergeable, w.run.CI.Polled = "UNKNOWN", 0
+	w.r.gated(w.run)
+	if w.run.State != Gated || w.run.CI.Conflict == 0 {
+		t.Fatalf("unknown mergeable: state %s, conflict since %d", w.run.State, w.run.CI.Conflict)
+	}
 	w.run.CI.Conflict, w.run.CI.Polled = 1, 0
 	w.r.gated(w.run)
 	w.judged(t, "CI: pending after")
+	w.judged(t, "CONFLICTING with main")
 }
 
 func TestNormalRunRedCIStillResumes(t *testing.T) {

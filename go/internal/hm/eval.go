@@ -209,7 +209,7 @@ func (r *Runner) evalJudgeRedCI(run *Run, none bool, failed []string, rows []map
 	}
 	if run.CINote != note { // a judge start retried next pass records the red result once
 		run.CIRounds++
-		_ = r.Log.Emit("ci.red", run, Event{Data: map[string]any{"failed": names, "ci_round": run.CIRounds, "eval": EvalJudgeOnly}})
+		// no ci.red event: the waste report would count the eval's red CI as churn of the real task
 		run.History = append(run.History, fmt.Sprintf("round %d: CI red (%s)", run.Round, list))
 		if conflict {
 			run.History = append(run.History, fmt.Sprintf("round %d: the PR conflicts with %s", run.Round, run.Base))
