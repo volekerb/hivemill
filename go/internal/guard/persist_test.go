@@ -943,6 +943,12 @@ func TestDownloadExpansionPerCommand(t *testing.T) {
 		chk{t}.allowed("curl -O 'https://h/"+strings.Repeat("x", 512)+group(600, "b")+"'", "coder", "/tmp")
 	})
 
+	t.Run("cwd and retro", func(t *testing.T) {
+		c := chk{t}
+		c.allowed("cd /tmp/x && curl -O 'https://h/"+group(1000, "b")+"'", "coder", "/tmp")
+		c.blocked("curl -O 'https://h/$(echo "+pairs(30)+")'", retroRole, "/tmp")
+	})
+
 	t.Run("per command", func(t *testing.T) {
 		c := chk{t}
 		g600, g512 := group(600, "b"), group(curlGlobMax/2, "b")
