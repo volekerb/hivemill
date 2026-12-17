@@ -1023,6 +1023,10 @@ func (a *Analyzer) gitRunners(rest []string, depth int) error {
 var filterBranchCmds = set("--setup", "--env-filter", "--tree-filter", "--index-filter", "--parent-filter",
 	"--msg-filter", "--commit-filter", "--tag-name-filter")
 
+// filterBranchState matches, as a word, a shell builtin or git-sh-setup helper that changes what later filters run.
+var filterBranchState = regexp.MustCompile(`(^|[^A-Za-z0-9_.-])(cd|pushd|popd|alias|unalias|git_editor|git_pager|` +
+	`GIT_EDITOR|GIT_PAGER|GIT_SEQUENCE_EDITOR)([^A-Za-z0-9_.-]|$)`)
+
 // filterBranchOrder is the order in which git-filter-branch.sh runs its filters.
 var filterBranchOrder = []string{"--setup", "--env-filter", "--tree-filter", "--index-filter", "--parent-filter",
 	"--msg-filter", "--commit-filter", "--tag-name-filter"}
@@ -1068,10 +1072,15 @@ scan:
 		if val == "" {
 			return a.gitInner("git filter-branch "+name, nil, depth, false)
 		}
-		// The filters run through eval in one sh, where an alias defined in one filter expands in the later ones.
-		if strings.Contains(val, "alias") {
-			return blockf("git filter-branch " + name + " " + pyRepr(val) + ": an alias in a filter can rename a " +
-				"command for the later filters; write the command out")
+		// The filters run through eval in one sh, so an alias or a cd in one carries into the later filters and
+		// commits, and git-sh-setup's eval helpers are defined there. Quotes are removed before the names are matched.
+		bare := strings.NewReplacer("\\\n", "", "'", "", "\"", "", "\\", "").Replace(val)
+		if m := filterBranchState.FindString(bare); m != "" {
+			return blockf("git filter-branch " + name + " " + pyRepr(val) + ": " + strings.Trim(m, " \t\n;&|()") +
+				" in a filter changes the shell the later filters run in; write the command out")
+		}
+		if err := a.filterBranchInner(name, val, depth); err != nil {
+			return err
 		}
 		filters[name] = val
 	}
@@ -1087,10 +1096,15 @@ scan:
 	if len(parts) == 0 {
 		return nil
 	}
-	ccwd, known, unres := a.ccwd, a.ccwdKnown, a.cwdUnres
+	return a.filterBranchInner("filter", strings.Join(parts, "\n"), depth)
+}
+
+// filterBranchInner checks one filter script as an inner command run in the script's temporary directory.
+func (a *Analyzer) filterBranchInner(name, script string, depth int) error {
+	ccwd, known, unres, gcwd, gdyn := a.ccwd, a.ccwdKnown, a.cwdUnres, a.gcwd, a.gdyn
 	a.ccwdKnown, a.cwdUnres = false, true
-	err := a.gitInner("git filter-branch filter", []string{strings.Join(parts, "\n")}, depth, false)
-	a.ccwd, a.ccwdKnown, a.cwdUnres = ccwd, known, unres
+	err := a.gitInner("git filter-branch "+name, []string{script}, depth, false)
+	a.ccwd, a.ccwdKnown, a.cwdUnres, a.gcwd, a.gdyn = ccwd, known, unres, gcwd, gdyn
 	return err
 }
 
