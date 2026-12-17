@@ -517,7 +517,6 @@ func TestGuardDeniedProofFailingStillBlocks(t *testing.T) {
 	if x := rec.Reruns[0]; x.ID != 1 || x.OK == nil || *x.OK {
 		t.Fatalf("the gate's run of the failing guarded proof: %+v", x)
 	}
-	run.NotRunReturns = r.notRunReturnLimit() // the worker rounds are used up: the owner hold applies
 	if !r.holdNotRun(run, rec, "s-1", guardedNote) {
 		t.Fatal("a guarded proof the gate saw fail did not hold the run")
 	}

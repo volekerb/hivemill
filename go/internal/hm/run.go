@@ -621,14 +621,21 @@ func kickoffEnd(run *Run) string {
 	return fmt.Sprintf("\nBranch %s, base %s. Follow your role steps: push, open the PR and stop; the runner watches CI.", run.Branch, run.Base)
 }
 
+const runnerProofNote = "\nThe factory gate owns all [runner] proofs. Do not run these commands or claim results. In the PR acceptance walk write 'Criterion N: runner proof pending' with its number. Omit those IDs from .hivemill/evidence.json. If all are [runner], no evidence file is needed. The gate runs them on the pushed head.\n"
+
 // Kickoff is the first message of a task session: the task itself, so the session needs no lookup.
 func Kickoff(run *Run, t *Task) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "You are `%s`, the factory task. Your task is %s: %s.\n\nSpec:\n%s\n\nAcceptance criteria (number. criterion, then its proof):\n",
 		run.Agent, t.ID, t.Title, strings.TrimSpace(t.Spec))
+	hasRunner := false
 	for _, c := range Criteria(t.Acceptance) {
+		hasRunner = hasRunner || c.RunnerOnly
 		// The whole criterion text, not only its proof: the text says what the proof must show (fixtures, exact strings).
 		fmt.Fprintf(&b, "%d. %s\n", c.ID, c.Text)
+	}
+	if hasRunner {
+		b.WriteString(runnerProofNote)
 	}
 	b.WriteString(uiSkillNote(t))
 	if run.WorkflowAgents > 0 {
@@ -858,6 +865,14 @@ func (r *Runner) resumeAs(run *Run, kind, text string) {
 		run.RescuedHead = run.Head
 	}
 	_ = r.Store.TaskStatus(run.Task, "in_progress", "")
+	if t, err := r.Store.Task(run.Task); err == nil {
+		for _, c := range Criteria(t.Acceptance) {
+			if c.RunnerOnly {
+				text += runnerProofNote
+				break
+			}
+		}
+	}
 	text += r.writeStatus(run, "", nil)
 	send := r.Prompt
 	list, listed := Terminals(r.Tools)

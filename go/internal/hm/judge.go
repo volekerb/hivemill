@@ -187,6 +187,9 @@ func (r *Runner) Packet(run *Run) (string, error) {
 		if x.OK != nil {
 			res = map[bool]string{true: "PASS", false: "FAIL"}[*x.OK]
 		}
+		if c.RunnerOnly && slices.Contains(unproven, c.ID) && res == "PASS" {
+			res = "unverified runner proof"
+		}
 		exp := ""
 		if c.Expect != "" {
 			exp = " => " + c.Expect

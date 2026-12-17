@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"factory/go/internal/guard"
 )
 
 // A PR body or session summary that admits a cmd:/test: criterion or a required check was not run is not a finished PR:
@@ -332,6 +334,9 @@ func (r *Runner) notRunFind(run *Run, rec *GateRecord, pr *PR, summary string) (
 		}
 		primary := false
 		for _, c := range crit {
+			if c.RunnerOnly && strings.Contains(quote, c.Proof) {
+				return why, quote, nil
+			}
 			primary = primary || (fmt.Sprint(c.ID) == n && (c.Kind == "cmd" || c.Kind == "test"))
 		}
 		if !primary {
@@ -342,7 +347,7 @@ func (r *Runner) notRunFind(run *Run, rec *GateRecord, pr *PR, summary string) (
 				if fmt.Sprint(c.ID) != a || slices.Contains(ids, c.ID) {
 					continue
 				}
-				if c.Kind != "cmd" && c.Kind != "test" { // not one the worker can run itself: the owner's hold
+				if c.RunnerOnly || c.Kind != "cmd" && c.Kind != "test" || guard.Check(c.Proof, run.Worktree, "coder", false) != nil {
 					return why, quote, nil
 				}
 				ids = append(ids, c.ID)
@@ -429,15 +434,35 @@ func (r *Runner) gateReran(run *Run, rec *GateRecord, crit []Criterion, check, q
 		return false
 	}
 	// every criterion the line names must have passed, not only the first one admitted
+	verified := map[string]Criterion{}
 	ids := []string{id}
 	for _, m := range notRunSubjectRe.FindAllStringSubmatch(codeSpanRe.ReplaceAllString(quote, "x"), -1) {
 		ids = append(ids, critNumRe.FindAllString(m[1], -1)...)
 	}
+	if run.pr != nil && run.pr.HeadRefOid != rec.Head {
+		return false
+	}
 	for _, n := range ids {
+		if _, ok := verified[n]; ok {
+			continue
+		}
 		passed := false
-		for _, x := range rec.Reruns {
-			if fmt.Sprint(x.ID) == n && x.OK != nil && *x.OK {
-				passed = true
+		for _, c := range crit {
+			if fmt.Sprint(c.ID) == n && (c.Kind == "cmd" || c.Kind == "test") {
+				if c.RunnerOnly && run.pr == nil && run.Head != "" && run.Head != rec.Head {
+					return false
+				}
+				if passed || rec.passingProof(c) == nil {
+					return false
+				}
+				verified[n], passed = c, true
+			}
+		}
+		if len(crit) == 0 { // historical number-only admission with no task text
+			for _, x := range rec.Reruns {
+				if fmt.Sprint(x.ID) == n && x.Receipt == nil && x.OK != nil && *x.OK {
+					passed = true
+				}
 			}
 		}
 		if !passed {
@@ -451,7 +476,7 @@ func (r *Runner) gateReran(run *Run, rec *GateRecord, crit []Criterion, check, q
 	// Interpret counts only for a verified proof. A task may still record
 	// the previous round's head in run.Head while the new gate is running.
 	if m := nodeTestReportRe.FindStringSubmatch(quote); m != nil {
-		if run.pr != nil && run.pr.HeadRefOid != rec.Head || !greenProof(crit, rec, m[1]) {
+		if !greenProof(crit, rec, m[1]) {
 			return false
 		}
 		quote = "`" + m[1] + "`"
@@ -459,7 +484,10 @@ func (r *Runner) gateReran(run *Run, rec *GateRecord, crit []Criterion, check, q
 	// a command in backticks that is neither a required check nor a proof the gate reran green is something the gate did
 	// not run: fail closed. A green proof is masked out of the words read below: `swift test ...` names no other test.
 	rest := quote
-	for _, span := range codeSpanRe.FindAllString(quote, -1) {
+	if verified[id].RunnerOnly {
+		rest = runnerReport(verified, id, quote)
+	}
+	for _, span := range codeSpanRe.FindAllString(rest, -1) {
 		cmd := strings.TrimSpace(strings.Trim(span, "`"))
 		switch {
 		case greenProof(crit, rec, cmd):
@@ -480,6 +508,9 @@ func (r *Runner) gateReran(run *Run, rec *GateRecord, crit []Criterion, check, q
 	if !named {
 		return true
 	}
+	if len(checks) == 0 {
+		return false
+	}
 	for _, c := range checks {
 		if x := requiredRecord(rec.Required, c, rec.Head); x == nil || x.OK == nil || !*x.OK {
 			return false
@@ -488,16 +519,60 @@ func (r *Runner) gateReran(run *Run, rec *GateRecord, crit []Criterion, check, q
 	return true
 }
 
+var runnerLabelRe = regexp.MustCompile("(?i)\\bcriterion\\s*#?(\\d+)\\s+(?:is\\s+an?\\s+)?`\\[runner\\]`\\s+proof\\b")
+var reportedExitRe = regexp.MustCompile(`(?i)\bexit(?:s|ed)?\s+0\b`)
+
+// runnerReport is used only after checking every named criterion's receipt.
+// [runner] in the admitting clause is an ownership label. A separate success
+// report may quote individual arguments of its own verified command. Leave
+// all other spans visible, including additional admissions on this same line.
+func runnerReport(verified map[string]Criterion, id, line string) string {
+	if !strings.Contains(line, "`[runner]`") {
+		return line
+	}
+	masked := codeSpanRe.ReplaceAllStringFunc(line, func(s string) string { return strings.Repeat("x", len(s)) })
+	ends := clauseEndRe.FindAllStringIndex(masked, -1)
+	ends = append(ends, []int{len(line), len(line)})
+	var out strings.Builder
+	start := 0
+	for _, end := range ends {
+		prose, clause := masked[start:end[1]], line[start:end[1]]
+		start = end[1]
+		if notRunRe.MatchString(prose) {
+			clause = runnerLabelRe.ReplaceAllStringFunc(clause, func(label string) string {
+				if runnerLabelRe.FindStringSubmatch(label)[1] == id {
+					return strings.Replace(label, "`[runner]`", "runner", 1)
+				}
+				return label
+			})
+		} else if reportedExitRe.MatchString(prose) {
+			for _, m := range notRunSubjectRe.FindAllStringSubmatch(prose, -1) {
+				c, ok := verified[m[1]]
+				if !ok || m[1] == id || c.Expect != "exit 0" {
+					continue
+				}
+				words := strings.Fields(c.Proof)
+				clause = codeSpanRe.ReplaceAllStringFunc(clause, func(span string) string {
+					if slices.Contains(words, span[1:len(span)-1]) {
+						return "x"
+					}
+					return span
+				})
+			}
+		}
+		out.WriteString(clause)
+	}
+	return out.String()
+}
+
 // greenProof: cmd is the proof of a cmd: or test: criterion whose rerun in the gate record passed.
 func greenProof(crit []Criterion, rec *GateRecord, cmd string) bool {
 	for _, c := range crit {
 		if (c.Kind != "cmd" && c.Kind != "test") || cmd == "" || strings.TrimSpace(c.Proof) != cmd {
 			continue
 		}
-		for _, x := range rec.Reruns {
-			if x.ID == c.ID && x.OK != nil && *x.OK {
-				return true
-			}
+		if rec.passingProof(c) != nil {
+			return true
 		}
 	}
 	return false
