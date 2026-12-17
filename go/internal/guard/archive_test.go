@@ -238,6 +238,15 @@ func TestArchiveProgramBeforeExtraction(t *testing.T) {
 		{"python3", []string{"x.py", "-c"}, true}, {"python3", []string{"-m", "json.tool"}, false}, {"python3", []string{"-V"}, false},
 		{"node", []string{"--", "-c"}, true}, {"deno", []string{"info"}, false}, {"jruby", []string{"-e", "x"}, true},
 		{"echo", []string{"x"}, false},
+		// review round: a preload runs under a check option, unknown V8 flags still run the script, python modules run
+		// code, versioned names, deno global values, ruby attached and in-place options, and python `--`
+		{"node", []string{"-r", "./w.js", "-c", "x.js"}, true}, {"ruby", []string{"-r./w.rb", "-c", "x.rb"}, true},
+		{"php", []string{"-d", "auto_prepend_file=w.php", "-l", "x.php"}, true}, {"node", []string{"-expose-gc", "w.js"}, true},
+		{"python3", []string{"-m", "w"}, true}, {"python3", []string{"-mw"}, true}, {"python3", []string{"-Wonce", "-m", "json.tool", "f"}, false},
+		{"php8.2", []string{"w.php"}, true}, {"lua5.4", []string{"w.lua"}, true}, {"luajit", []string{"w.lua"}, true},
+		{"deno", []string{"-L", "info", "run", "w.ts"}, true}, {"deno", []string{"--log-level", "info", "run", "w.ts"}, true},
+		{"ruby", []string{"-i.c", "-n", "w.rb"}, true}, {"ruby", []string{"-xch", "w.rb"}, true},
+		{"python3", []string{"--", "-m", "x"}, true}, {"python3", []string{"--"}, true},
 	} {
 		if got := inlineInterpreter(c.name, c.args); got != c.want {
 			t.Errorf("inlineInterpreter(%q, %q) = %v, want %v", c.name, c.args, got, c.want)

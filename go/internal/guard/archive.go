@@ -394,19 +394,24 @@ var (
 // pyInlineCode is py_inline_code (T-0808 F5): a python command line carries its program inline: -c (bare, in a cluster such
 // as -Bc, attached code too), or `-` / no program at all (heredoc or pipe on stdin). -m module and a script file are not inline.
 func pyInlineCode(args []string) bool {
-	return pyProgram(args) == "inline"
+	kind, _ := pyProgram(args)
+	return kind == "inline"
 }
 
 // pyProgram walks python options to the program: "inline" (-c, `-` or stdin), "script" (a file, T-0953 item 3), "module"
-// (-m) or "none" (-V/-h/-?/--version/--help print and exit).
-func pyProgram(args []string) string {
+// (-m, with its name) or "none" (-V/-h/-?/--version/--help print and exit). `--` ends the options: the next word is the
+// script, as in CPython.
+func pyProgram(args []string) (kind, module string) {
 	k := 0
 	for k < len(args) && strings.HasPrefix(args[k], "-") && len(args[k]) > 1 {
 		cl := args[k]
 		k++
+		if cl == "--" {
+			break
+		}
 		if strings.HasPrefix(cl, "--") {
 			if in(pyLongFlag, cl) {
-				return "none" // --version/--help print and exit: no program runs
+				return "none", "" // --version/--help print and exit: no program runs
 			}
 			if base, _, hasEq := strings.Cut(cl, "="); !hasEq && in(pyLongValue, base) {
 				k++
@@ -418,11 +423,17 @@ func pyProgram(args []string) string {
 		for i := 1; i < len(rs); i++ {
 			switch rs[i] {
 			case 'c':
-				return "inline"
+				return "inline", ""
 			case 'm':
-				return "module"
+				if i+1 < len(rs) {
+					return "module", string(rs[i+1:])
+				}
+				if k < len(args) {
+					return "module", args[k]
+				}
+				return "module", ""
 			case 'V', 'h', '?':
-				return "none" // -V/-h/-? print and exit
+				return "none", "" // -V/-h/-? print and exit
 			case 'W', 'X', 'Q':
 				if i+1 >= len(rs) {
 					k++
@@ -432,55 +443,66 @@ func pyProgram(args []string) string {
 		}
 	}
 	if k >= len(args) || args[k] == "-" {
-		return "inline"
+		return "inline", ""
 	}
-	return "script"
+	return "script", ""
 }
 
+// pyReadOnlyModules are python -m modules that only read and print, so they do not count as a filesystem change before an
+// extraction (T-0953 item 3: any other module runs a program).
+var pyReadOnlyModules = set("json.tool")
+
 // runSpec is one interpreter's options for the archive rule's filesystem-change test (T-0953 items 1, 3, 5): code options
-// carry the program, value options take the next argument, noRun options check or print and exit before any program runs
-// (only those that also skip a named program). cluster: short options combine (-we, -Ec x.rb); strict: the interpreter
-// refuses an unknown multi-letter short option (node: `-print`), so nothing runs. subNoRun: subcommands that run nothing.
+// carry or preload a program (or edit files in place), so code runs whatever follows; value options take the next argument;
+// attached options take only the rest of their cluster (ruby -x[dir]); noRun options check or print and exit before any
+// named program runs, or are refused by the interpreter (node `-print`). cluster: short options combine (-we, -Ec x.rb).
+// subNoRun: subcommands that run nothing.
 type runSpec struct {
-	code, value, noRun, subNoRun map[string]struct{}
-	cluster, strict              bool
+	code, value, attached, noRun, subNoRun map[string]struct{}
+	cluster                                bool
 }
 
 var runSpecs = map[string]runSpec{
-	"node": {code: set("-e", "-p", "-pe", "--eval", "--print"), strict: true,
-		value: set("-r", "-C", "--require", "--import", "--loader", "--experimental-loader", "--input-type", "--stack-size", "--conditions"),
-		noRun: set("-c", "-v", "-h", "--check", "--version", "--help", "--v8-options")},
-	"ruby": {code: set("e"), value: set("r", "I", "C", "E", "F", "--encoding"), noRun: set("c", "h", "--version", "--help"), cluster: true},
-	"perl": {code: set("e", "E"), value: set("I"), cluster: true}, // -c still runs BEGIN blocks; perl is an fsMutator anyway
-	"php": {code: set("r", "R", "B", "E", "F", "f", "S", "--run", "--process-begin", "--process-code", "--process-end", "--process-file", "--file", "--server"),
-		value: set("d", "c", "z", "t", "--define", "--php-ini", "--zend-extension", "--docroot"),
+	"node": {code: set("-e", "-p", "-pe", "--eval", "--print", "-r", "--require", "--import", "--loader", "--experimental-loader"),
+		value: set("-C", "--input-type", "--stack-size", "--conditions"),
+		noRun: set("-c", "-v", "-h", "--check", "--version", "--help", "--v8-options", "-print", "-type")},
+	"ruby": {code: set("e", "r", "i"), value: set("I", "C", "E", "F", "--encoding"), attached: set("x"),
+		noRun: set("c", "h", "--version", "--help"), cluster: true},
+	"perl": {code: set("e", "E", "M", "m", "i"), value: set("I"), attached: set("x"), cluster: true}, // perl is an fsMutator anyway
+	"php": {code: set("r", "R", "B", "E", "F", "f", "S", "d", "--run", "--process-begin", "--process-code", "--process-end",
+		"--process-file", "--file", "--server", "--define"),
+		value: set("c", "z", "t", "--php-ini", "--zend-extension", "--docroot"),
 		noRun: set("l", "v", "h", "i", "m", "--syntax-check", "--version", "--help", "--info", "--modules"), cluster: true},
-	"lua":  {code: set("e"), value: set("l"), cluster: true}, // lua -v still runs a named script
-	"deno": {noRun: set("-V", "-h", "--version", "--help"), subNoRun: set("info", "doc", "check", "types", "completions", "help")},
-	"bun":  {code: set("-e", "-p", "--eval", "--print"), value: set("-r", "--preload", "--cwd"), noRun: set("-v", "-h", "--version", "--help", "--revision")},
+	"lua":  {code: set("e", "l"), cluster: true}, // lua -v still runs a named script; -l loads a module
+	"deno": {value: set("-L", "--log-level"), noRun: set("-V", "-h", "--version", "--help"), subNoRun: set("info", "doc", "check", "types", "completions", "help")},
+	"bun":  {code: set("-e", "-p", "--eval", "--print", "-r", "--preload"), value: set("--cwd"), noRun: set("-v", "-h", "--version", "--help", "--revision")},
 }
 
 // runFamily is the option family of an interpreter name: python (pypy too, T-0953 item 6), node (nodejs), ruby (jruby),
-// perl, php, lua, deno or bun, with an optional version suffix; "" for any other name.
+// perl, php, lua (luajit), deno or bun, each with an optional version suffix (php8.2, lua5.4); "" for any other name.
 func runFamily(name string) string {
 	if f := inlineInterpFamily(name); f != "" {
 		return f
 	}
-	if s := strings.TrimSuffix(name, "\n"); interpreterFull(s) {
+	s := strings.TrimRight(strings.TrimSuffix(name, "\n"), "0123456789.-")
+	if s == "luajit" {
+		return "lua"
+	}
+	if interpreterFull(s) {
 		return s
 	}
 	return ""
 }
 
 // inlineInterpreter is inline_interpreter (T-0808 F5, T-0953 items 1, 3, 5, 6): an interpreter invocation that may run a
-// program, so it may change the filesystem before a later extraction: inline code by option, a stdin heredoc or pipe (after
-// any options) or a script file. Options that check or print and exit before the program (ruby -c, node -print) run none,
-// and python -m is a module, as before.
+// program, so it may change the filesystem before a later extraction: inline code or a preload by option, a stdin heredoc or
+// pipe (after any options), a script file or a python module. Options that check or print and exit before the program
+// (ruby -c, node --check) run none, unless a preload or inline option also ran code.
 func inlineInterpreter(name string, rest []string) bool {
 	fam := runFamily(name)
 	if fam == "python" {
-		p := pyProgram(rest)
-		return p == "inline" || p == "script"
+		p, mod := pyProgram(rest)
+		return p == "inline" || p == "script" || (p == "module" && !in(pyReadOnlyModules, mod))
 	}
 	spec, ok := runSpecs[fam]
 	if !ok {
@@ -505,8 +527,6 @@ func inlineInterpreter(name string, rest []string) bool {
 				if !hasEq {
 					k++
 				}
-			case spec.strict && !strings.HasPrefix(x, "--") && len(x) > 2:
-				return false // node refuses the option and runs nothing
 			}
 			continue
 		}
@@ -516,6 +536,8 @@ func inlineInterpreter(name string, rest []string) bool {
 			switch c := string(rs[i]); {
 			case in(spec.code, c):
 				return true
+			case in(spec.attached, c):
+				break cluster
 			case in(spec.value, c):
 				if i+1 == len(rs) {
 					k++
