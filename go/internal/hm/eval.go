@@ -233,10 +233,14 @@ func (r *Runner) evalJudgeConflict(run *Run, ci string) {
 	r.evalJudge(run)
 }
 
-// evalHeadMoved fails a judge-only eval run whose PR head is not the head its eval gate passed: the gate record and
-// the judge would read different code.
+// evalHeadMoved fails a judge-only eval run whose PR head is not the head its eval gate passed, or whose gate recorded
+// no head: the gate record and the judge would read different (or unverified) code.
 func (r *Runner) evalHeadMoved(run *Run, head string) bool {
-	if run.LastGate == nil || run.LastGate.Head == "" || run.LastGate.Head == head {
+	if run.LastGate == nil || run.LastGate.Head == "" {
+		r.fail(run, fmt.Sprintf("eval gate recorded no gated head (PR head %.12s): the judge does not read an ungated head", head))
+		return true
+	}
+	if run.LastGate.Head == head {
 		return false
 	}
 	r.fail(run, fmt.Sprintf("eval PR head moved after the gate (%.12s, gated %.12s): the judge does not read an ungated head", head, run.LastGate.Head))

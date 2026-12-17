@@ -1232,8 +1232,9 @@ func (r *Runner) gated(run *Run) {
 		}
 		run.Head, run.MergeHold = pr.HeadRefOid, ""
 		r.ciPolled(run, now)
-		// only a judge-only eval gets here with a conflict; an UNKNOWN read while GitHub recomputes keeps the last one
-		conflict := pr.Mergeable == "CONFLICTING" || pr.Mergeable != "MERGEABLE" && run.CI.Conflict != 0
+		// only a judge-only eval gets here with a conflict; an UNKNOWN read while GitHub recomputes keeps the conflict
+		// wait's start but waits for a current read: only a current CONFLICTING starts the conflict path
+		conflict := pr.Mergeable == "CONFLICTING"
 		switch {
 		case pr.Mergeable == "MERGEABLE":
 			run.CI.Conflict = 0
@@ -1262,8 +1263,26 @@ func (r *Runner) gated(run *Run) {
 			r.ciOverdue(run, now)
 			return
 		}
+		// a conflicting head may never get its CI result: past ci_timeout_s the judge reads it as it stands
+		limit := int64(cfgInt(r.Store, "ci_timeout_s"))
+		conflictDue := conflict && now.Unix()-run.CI.Conflict >= limit
+		if v, _ := run.LocalCI.verdict(pr.HeadRefOid); none && conflictDue && v == "pending" && r.localJobOf(run.Task, pr.HeadRefOid, true) == nil {
+			r.evalJudgeConflict(run, fmt.Sprintf("local CI not started after %d s (ci_timeout_s)", limit)) // none is started now
+			return
+		}
 		if none {
 			if err := r.localCI(run, pr.HeadRefOid); err != nil {
+				if conflictDue { // no gate_cmd result yet: the judge reads the conflict, and the job ends once it starts
+					state := fmt.Sprintf("local CI pending after %d s (ci_timeout_s)", limit)
+					if !errors.Is(err, errLocalCIRunning) {
+						state = fmt.Sprintf("local CI has no result after %d s (ci_timeout_s): %s", limit, err)
+					}
+					r.evalJudgeConflict(run, state)
+					if run.State != Gated {
+						r.dropLocalCIJob(run.Task, pr.HeadRefOid)
+					}
+					return
+				}
 				run.MergeHold = err.Error()
 				r.ciOverdue(run, now)
 				return
@@ -1319,13 +1338,20 @@ func (r *Runner) gated(run *Run) {
 			run.CINote = "" // a red or conflict note from a held judge start no longer holds
 			r.startJudge(run)
 		case "pending":
-			// a conflicting head may never get its PR checks: past ci_timeout_s the judge reads it as it stands
-			if limit := int64(cfgInt(r.Store, "ci_timeout_s")); conflict && !none && now.Unix()-run.CI.Conflict >= limit {
+			if conflictDue {
 				state := "pending"
 				if unsettled {
 					state = "green so far, not settled (a required check may be missing)"
 				}
-				r.evalJudgeConflict(run, fmt.Sprintf("%s after %d s (ci_timeout_s)", state, limit))
+				state = fmt.Sprintf("%s after %d s (ci_timeout_s)", state, limit)
+				if failed := finishedFailed(pr.Checks); !none && len(failed) > 0 {
+					names := make([]string, len(failed))
+					for i, c := range failed {
+						names[i] = checkName(c)
+					}
+					state += "; failed checks: " + strings.Join(names, ", ")
+				}
+				r.evalJudgeConflict(run, state)
 				return
 			}
 			fallthrough
