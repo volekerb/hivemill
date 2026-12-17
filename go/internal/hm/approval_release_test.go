@@ -220,6 +220,22 @@ func TestOnlyOwnerCommandRenewsJudgeHold(t *testing.T) {
 		c.wantVerdict(t, "fail")
 		c.overruled(t, refusal)
 	})
+	t.Run("an owner command does not lend its name to an earlier answer", func(t *testing.T) {
+		t.Parallel()
+		c := tierHeldAsk(t)
+		c.answer(t, BossName, "approved") // an earlier approving answer of the same ref, not yet taken
+		c.command(t, "owner", ownerViaBoss)
+		ta := c.run.TierApproval
+		if ta == nil {
+			t.Fatal("no tier approval")
+		}
+		if want := ""; ta.Ask == c.ask && ta.By != want {
+			t.Fatalf("the boss's answer #%d is recorded by %q, want %q", c.ask, ta.By, want)
+		}
+		if ta.Ask != c.ask && ta.By != "owner" {
+			t.Fatalf("the owner's question #%d is recorded by %q, want owner", ta.Ask, ta.By)
+		}
+	})
 	t.Run("renews", func(t *testing.T) {
 		t.Parallel()
 		judge := givenApproval{Ask: 3, Hold: "judge HOLD: zz"}
