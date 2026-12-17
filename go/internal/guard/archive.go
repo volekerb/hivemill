@@ -453,7 +453,8 @@ func pyProgram(args []string) (kind, module string) {
 var pyReadOnlyModules = set("json.tool")
 
 // runSpec is one interpreter's options for the archive rule's filesystem-change test (T-0953 items 1, 3, 5): code options
-// carry or preload a program (or edit files in place), so code runs whatever follows; value options take the next argument;
+// carry or preload a program (or edit files in place, load an extension or ini file, or read an env file that may set a
+// preload), so code runs whatever follows; value options take the next argument;
 // attached options take only the rest of their cluster (ruby -x[dir]); noRun options check or print and exit before any
 // named program runs, or are refused by the interpreter (node `-print`). cluster: short options combine (-we, -Ec x.rb).
 // subNoRun: subcommands that run nothing.
@@ -463,15 +464,16 @@ type runSpec struct {
 }
 
 var runSpecs = map[string]runSpec{
-	"node": {code: set("-e", "-p", "-pe", "--eval", "--print", "-r", "--require", "--import", "--loader", "--experimental-loader"),
+	"node": {code: set("-e", "-p", "-pe", "--eval", "--print", "-r", "--require", "--import", "--loader", "--experimental-loader",
+		"--run", "--build-snapshot", "--env-file", "--env-file-if-exists"),
 		value: set("-C", "--input-type", "--stack-size", "--conditions"),
 		noRun: set("-c", "-v", "-h", "--check", "--version", "--help", "--v8-options", "-print", "-type")},
-	"ruby": {code: set("e", "r", "i"), value: set("I", "C", "E", "F", "--encoding"), attached: set("x"),
+	"ruby": {code: set("e", "r", "i"), value: set("I", "C", "E", "--encoding"), attached: set("x", "F"),
 		noRun: set("c", "h", "--version", "--help"), cluster: true},
 	"perl": {code: set("e", "E", "M", "m", "i"), value: set("I"), attached: set("x"), cluster: true}, // perl is an fsMutator anyway
 	"php": {code: set("r", "R", "B", "E", "F", "f", "S", "d", "--run", "--process-begin", "--process-code", "--process-end",
-		"--process-file", "--file", "--server", "--define"),
-		value: set("c", "z", "t", "--php-ini", "--zend-extension", "--docroot"),
+		"--process-file", "--file", "--server", "--define", "c", "z", "--php-ini", "--zend-extension"),
+		value: set("t", "--docroot"),
 		noRun: set("l", "v", "h", "i", "m", "--syntax-check", "--version", "--help", "--info", "--modules"), cluster: true},
 	"lua":  {code: set("e", "l"), cluster: true}, // lua -v still runs a named script; -l loads a module
 	"deno": {value: set("-L", "--log-level"), noRun: set("-V", "-h", "--version", "--help"), subNoRun: set("info", "doc", "check", "types", "completions", "help")},

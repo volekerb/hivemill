@@ -234,7 +234,7 @@ func TestArchiveProgramBeforeExtraction(t *testing.T) {
 	}{
 		{"node", []string{"x.js", "-c"}, true}, {"node", []string{"-r", "x.js"}, true}, {"node", []string{"-print", "x"}, false},
 		{"ruby", []string{"-c", "x.rb"}, false}, {"ruby", []string{"-E", "utf-8", "x.rb"}, true}, {"ruby", []string{"-Ec", "x.rb"}, true},
-		{"ruby", []string{"x.rb", "-c"}, true}, {"php", []string{"-c", "php.ini", "-l", "x.php"}, false}, {"lua", []string{"-v", "x.lua"}, true},
+		{"ruby", []string{"x.rb", "-c"}, true}, {"php", []string{"-t", "docs", "-l", "x.php"}, false}, {"lua", []string{"-v", "x.lua"}, true},
 		{"python3", []string{"x.py", "-c"}, true}, {"python3", []string{"-m", "json.tool"}, false}, {"python3", []string{"-V"}, false},
 		{"node", []string{"--", "-c"}, true}, {"deno", []string{"info"}, false}, {"jruby", []string{"-e", "x"}, true},
 		{"echo", []string{"x"}, false},
@@ -247,6 +247,9 @@ func TestArchiveProgramBeforeExtraction(t *testing.T) {
 		{"deno", []string{"-L", "info", "run", "w.ts"}, true}, {"deno", []string{"--log-level", "info", "run", "w.ts"}, true},
 		{"ruby", []string{"-i.c", "-n", "w.rb"}, true}, {"ruby", []string{"-xch", "w.rb"}, true},
 		{"python3", []string{"--", "-m", "x"}, true}, {"python3", []string{"--"}, true},
+		{"php", []string{"-z", "./e.so", "-l", "x.php"}, true}, {"php", []string{"-c", "php.ini", "-l", "x.php"}, true},
+		{"node", []string{"-c", "--run", "build"}, true}, {"node", []string{"--env-file=.env", "-c", "x.js"}, true},
+		{"ruby", []string{"-F", "w.rb", "-c"}, true},
 	} {
 		if got := inlineInterpreter(c.name, c.args); got != c.want {
 			t.Errorf("inlineInterpreter(%q, %q) = %v, want %v", c.name, c.args, got, c.want)
