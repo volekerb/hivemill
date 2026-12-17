@@ -980,6 +980,8 @@ func TestGitRunnersFiltersAndDiffOptions(t *testing.T) {
 		`git filter-branch --msg-filter cat* HEAD`,
 		`git filter-branch --tree-filter bash\ x* HEAD`,
 		`git filter-branch --tree-filter 'cat '* HEAD`,
+		`git filter-branch --setup 'cd ~/.config' --tree-filter 'rm -rf factory' HEAD`,
+		`git filter-branch --setup 'alias c=git' --msg-filter 'c push origin main' HEAD`,
 		`git filter-branch --index-filter 'git rm --cached --ignore-unmatch *.log' HEAD`,
 		`git --attr-source HEAD filter-branch --tree-filter '` + push + `' HEAD`,
 	} {

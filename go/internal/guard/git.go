@@ -1023,12 +1023,18 @@ func (a *Analyzer) gitRunners(rest []string, depth int) error {
 var filterBranchCmds = set("--setup", "--env-filter", "--tree-filter", "--index-filter", "--parent-filter",
 	"--msg-filter", "--commit-filter", "--tag-name-filter")
 
+// filterBranchOrder is the order in which git-filter-branch.sh runs its filters.
+var filterBranchOrder = []string{"--setup", "--env-filter", "--tree-filter", "--index-filter", "--parent-filter",
+	"--msg-filter", "--commit-filter", "--tag-name-filter"}
+
 // gitFilterBranch checks each filter-branch filter string as an inner command (T-1138). It follows the option loop
 // of git-filter-branch.sh: -f, --force, --prune-empty and --remap-to-ancestor take no value, every other option takes
 // the next word, and the first word that is not an option ends the options. A dynamic option word could become a
 // filter, so it is refused.
 func (a *Analyzer) gitFilterBranch(args []string, depth int) error {
+	filters := map[string]string{}
 	k := 0
+scan:
 	for k < len(args) {
 		tok := args[k]
 		k++
@@ -1036,7 +1042,7 @@ func (a *Analyzer) gitFilterBranch(args []string, depth int) error {
 			return blockf("git filter-branch " + pyRepr(tok) + ": the option is dynamic and could be a filter that runs a command; write it literally")
 		}
 		if tok == "--" || !strings.HasPrefix(tok, "-") {
-			return nil
+			break scan
 		}
 		if tok == "-f" || tok == "--force" || tok == "--prune-empty" || tok == "--remap-to-ancestor" {
 			continue
@@ -1059,20 +1065,33 @@ func (a *Analyzer) gitFilterBranch(args []string, depth int) error {
 		if !isCmd {
 			continue
 		}
-		words := []string(nil)
-		if val != "" {
-			words = []string{val}
+		if val == "" {
+			return a.gitInner("git filter-branch "+name, nil, depth, false)
 		}
-		// The script runs each filter in its temporary directory, not here: relative paths are not resolved.
-		ccwd, known, unres := a.ccwd, a.ccwdKnown, a.cwdUnres
-		a.ccwdKnown, a.cwdUnres = false, true
-		err := a.gitInner("git filter-branch "+name, words, depth, false)
-		a.ccwd, a.ccwdKnown, a.cwdUnres = ccwd, known, unres
-		if err != nil {
-			return err
+		// The filters run through eval in one sh, where an alias defined in one filter expands in the later ones.
+		if strings.Contains(val, "alias") {
+			return blockf("git filter-branch " + name + " " + pyRepr(val) + ": an alias in a filter can rename a " +
+				"command for the later filters; write the command out")
+		}
+		filters[name] = val
+	}
+	// The script evals the filters one after another in one shell, so a cd in one carries into the next: they are
+	// checked as one script in the order the script runs them. They run in its temporary directory, not here, so
+	// relative paths are not resolved.
+	var parts []string
+	for _, name := range filterBranchOrder {
+		if v, ok := filters[name]; ok {
+			parts = append(parts, v)
 		}
 	}
-	return nil
+	if len(parts) == 0 {
+		return nil
+	}
+	ccwd, known, unres := a.ccwd, a.ccwdKnown, a.cwdUnres
+	a.ccwdKnown, a.cwdUnres = false, true
+	err := a.gitInner("git filter-branch filter", []string{strings.Join(parts, "\n")}, depth, false)
+	a.ccwd, a.ccwdKnown, a.cwdUnres = ccwd, known, unres
+	return err
 }
 
 func (a *Analyzer) gitInner(what string, words []string, depth int, quote bool) error {
