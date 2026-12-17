@@ -102,6 +102,7 @@ func TestBackupRetentionAndRestoreDryRun(t *testing.T) {
 // Each side effect runs twice and acts once.
 func TestStepsAreIdempotent(t *testing.T) {
 	r, s := testRunner(t, "")
+	trustFixtureHome(t, r.Env)
 	runs := 0
 	live := map[string]bool{}
 	r.Tools.HC = func(args ...string) (int, string, string) {
@@ -173,6 +174,7 @@ func TestStepsAreIdempotent(t *testing.T) {
 
 func TestReconcileResumesALostSessionThenFails(t *testing.T) {
 	r, s := testRunner(t, "")
+	trustFixtureHome(t, r.Env)
 	r.Poll = time.Millisecond
 	_ = os.MkdirAll(filepath.Join(r.Env.Home, "roles", "hivemill"), 0o755)
 	for _, f := range []string{"task.json.in", "task.md"} {

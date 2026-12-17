@@ -152,6 +152,7 @@ func TestHeldAnswerInterruptedClaimDoesNotReplay(t *testing.T) {
 
 func TestHeldAnswerReopensClosedSession(t *testing.T) {
 	r, s, run, sent, _ := answerFixture(t, "fix the acceptance proof")
+	trustFixtureHome(t, r.Env)
 	dir := filepath.Join(r.Env.Home, "roles", "hivemill")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)

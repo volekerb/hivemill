@@ -23,6 +23,7 @@ type ciFake struct {
 func ciRunner(t *testing.T) *ciFake {
 	t.Helper()
 	r, s := testRunner(t, "")
+	trustFixtureHome(t, r.Env)
 	r.Poll = time.Millisecond
 	f := &ciFake{r: r, s: s, run: &Run{Task: "T-0001", Goal: "G-001", Project: "www", Repo: "zz-test/www", Base: "main",
 		Branch: "factory/t-0001", State: Gated, Round: 1, Head: "abc", LastGate: gatePassed("abc"), PRURL: "u1", Worktree: t.TempDir()}}

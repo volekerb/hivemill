@@ -239,6 +239,7 @@ func TestPlacementLocalFloorOnlyWhenLocal(t *testing.T) {
 }
 
 func setupRoles(t *testing.T, r *Runner) {
+	trustFixtureHome(t, r.Env)
 	_ = os.MkdirAll(filepath.Join(r.Env.Home, "roles", "hivemill"), 0o755)
 	for _, f := range []string{"task.json.in", "task.md", "task-judge.json.in", "task-judge.md"} {
 		_ = os.WriteFile(filepath.Join(r.Env.Home, "roles", "hivemill", f), []byte(`{}`), 0o644)

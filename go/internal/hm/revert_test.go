@@ -34,6 +34,7 @@ func TestAutoRevertEndToEnd(t *testing.T) {
 	t.Setenv("GIT_AUTHOR_NAME", "other")
 	t.Setenv("GIT_COMMITTER_NAME", "other")
 	r, s := testRunner(t, "")
+	trustFixtureHome(t, r.Env)
 	tmp := t.TempDir()
 	bare := filepath.Join(tmp, "origin.git")
 	sh(t, tmp, "init", "-q", "--bare", "-b", "main", bare)

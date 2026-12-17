@@ -67,6 +67,7 @@ func mustGit(t *testing.T, dir string, args ...string) string {
 func cloneRunner(t *testing.T) (*Runner, *SQLite, *fakeRemote, *[]string) {
 	t.Helper()
 	r, s := testRunner(t, "")
+	trustFixtureHome(t, r.Env)
 	withLocalMem(t, 8000)
 	root := t.TempDir()
 	origin, seed, repo := filepath.Join(root, "origin.git"), filepath.Join(root, "seed"), filepath.Join(root, "repo")
@@ -259,6 +260,7 @@ func TestMachineAddRefusesWithoutGuard(t *testing.T) {
 	for _, tool := range []string{"claude", "git", "gh", "go", "ssh"} {
 		m.stub(tool, "exit 0")
 	}
+	m.put(".claude.json", "{}", 0o600)
 	add := func(body string) error {
 		bin := filepath.Join(t.TempDir(), "hivemill")
 		if err := writeFile(bin, "#!/bin/sh\n"+body+"\n", 0o755); err != nil {

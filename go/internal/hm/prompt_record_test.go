@@ -16,6 +16,7 @@ import (
 func promptRunner(t *testing.T) (*Runner, *Run, *[]string) {
 	t.Helper()
 	r, s := testRunner(t, "")
+	trustFixtureHome(t, r.Env)
 	var sent []string
 	name := "claude-coder-t-0001-a7"
 	started := false
