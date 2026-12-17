@@ -309,7 +309,7 @@ func (a *Analyzer) uvCheck(name string, rest []string, depth int, piped, inLoose
 			}
 		}
 		if !inline && !again && starts[k] && (in(Shells, base) || in(Wrappers, base) || base == "uv" || base == "uvx" ||
-			base == "eval" || strings.Contains(cand[0], "/")) {
+			base == "eval" || strings.Contains(cand[0], "/")) || (!inline && !again && unsure && k > i && base == "eval") {
 			restore := a.saveShellState()
 			err := a.cmd(cand, depth+1, piped, inLoose, hstrs, assigns, &ch)
 			restore()

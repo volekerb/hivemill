@@ -173,6 +173,7 @@ func TestUvRunNestedAndStdinScanned(t *testing.T) {
 		"uv run --foo bar fish -c 'git push' -c true",
 		"uv run --foo bar mytool fish --command 'git push' --command=true",
 		"uv run --foo bar eval 'git push'",
+		"uv run --foo bar mytool eval 'git push'",
 	}
 	stdin := []string{
 		"uv run python3" + heredoc, "uv run python3 -" + heredoc, "uv run --with x -- python3" + heredoc,
