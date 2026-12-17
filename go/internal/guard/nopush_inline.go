@@ -1,6 +1,10 @@
 package guard
 
-import "strings"
+import (
+	"os"
+	"regexp"
+	"strings"
+)
 
 // T-0789 (worker-guard.py:interp_inline_push): NO_PUSH_ROLES may not run inline interpreter code that names `git`
 // and `push` as words, or a gh write. Incomplete by design (defense in depth, string obfuscation beats it).
@@ -35,18 +39,55 @@ func digitsDots(s string) bool {
 	return true
 }
 
-// stdinRunnerModules are python -m modules that run the code they read on stdin (a REPL, a debugger, a profiler or
-// runner given `-`), so their stdin stays a program and is scanned (T-2537).
-var stdinRunnerModules = set("code", "pdb", "asyncio", "idlelib", "IPython", "ptpython", "bpython", "cProfile",
-	"profile", "trace", "runpy")
+// stdinDataModules are the python -m modules known to read stdin as data only (they parse, encode or print it and
+// run none of it), so stdin piped to them is not a program (T-2537). Any other module may run what it reads (pickle,
+// doctest, code, pdb, timeit setup code) and keeps the stdin scan.
+var stdinDataModules = set("json", "json.tool", "base64", "gzip", "tokenize", "ast", "quopri", "uu")
+
+// interpStdinEnv names the variables that turn an interpreter's stdin back into code (an interactive or debugger
+// mode, preloaded modules or options): when the command line or the environment names one, the stdin scan stays.
+var interpStdinEnv = []string{"PYTHONINSPECT", "PYTHONSTARTUP", "PERL5OPT", "PERL5DB", "PERLDB_OPTS", "RUBYOPT",
+	"NODE_OPTIONS"}
 
 // attachedCodeFlags are the switches that may come before an attached code letter in one word (perl -neCODE).
 var attachedCodeFlags = map[string]string{"perl": "anpslw", "ruby": "anpslw", "node": ""}
 
+// codeRunsInput lists lower-case fragments of inline code that can evaluate or run text it reads (string eval, a
+// command runner, a module loader); attached code that has one keeps the stdin scan.
+var codeRunsInput = []string{"eval", "exec", "system", "spawn", "popen", "open", "qx", "`", "%x", "load", "require",
+	"import", "use", "do", "function", "constructor", "process", "module", "kernel", "send", "binding", "vm", "fork",
+	"pipe", "syscall", "irb", "pry", "worker", "glob"}
+
+// rePerlSubst matches the start of a perl substitution (s/../../e evaluates its replacement).
+var rePerlSubst = regexp.MustCompile(`\bs\W`)
+
+// interpStdinEnvSet reports whether the command line or the environment names a variable of interpStdinEnv.
+func (a *Analyzer) interpStdinEnvSet() bool {
+	t := strings.NewReplacer("'", "", "\"", "", "\\", "").Replace(a.text)
+	for _, n := range interpStdinEnv {
+		if _, ok := os.LookupEnv(n); ok || hasWordToken(t, n) {
+			return true
+		}
+	}
+	return false
+}
+
+// attachedCodeIsData reports whether attached inline code can be trusted to treat its stdin as data: it names no
+// fragment of codeRunsInput and, in perl, has no substitution.
+func attachedCodeIsData(family, code string) bool {
+	low := strings.ToLower(code)
+	for _, f := range codeRunsInput {
+		if strings.Contains(low, f) {
+			return false
+		}
+	}
+	return family != "perl" || !rePerlSubst.MatchString(code)
+}
+
 // stdinIsData reports whether interpreter family takes its program from attached inline code (-eCODE, -neCODE,
-// --eval=CODE) or a python module, so that its stdin is data and not the program (T-2537). It reads the options
-// before the script operand only, and answers false for anything it does not know, for an interactive or debugger
-// switch, and for a module that runs its stdin: the stdin scan then stays.
+// --eval=CODE) or a python module of stdinDataModules, so that its stdin is data and not the program (T-2537). It
+// reads the options before the script operand only, and answers false for anything it does not know, for an
+// interactive or debugger switch, a preloaded module and code that can run its input: the stdin scan then stays.
 func stdinIsData(family string, rest []string) bool {
 	if family == "python" {
 		return pyModuleProgram(rest)
@@ -62,12 +103,19 @@ func stdinIsData(family string, rest []string) bool {
 			break
 		}
 		switch {
-		case family == "node" && (a == "-i" || a == "--interactive"):
-			return false // the REPL reads stdin as code
-		case family == "perl" && strings.HasPrefix(a, "-d"):
-			return false // the debugger reads its commands on stdin
+		case family == "node" && (a == "-i" || a == "--interactive" || in(spec.value, a) && a != "--input-type" &&
+			a != "--stack-size" || strings.HasPrefix(a, "--require=") || strings.HasPrefix(a, "--import=") ||
+			strings.HasPrefix(a, "--loader=") || strings.HasPrefix(a, "--experimental-loader=")):
+			return false // the REPL reads stdin as code; a preloaded module may
+		case family == "perl" && (strings.HasPrefix(a, "-M") || strings.HasPrefix(a, "-m")):
+			return false // a preloaded module may read stdin as code
+		case family == "ruby" && strings.HasPrefix(a, "-r"):
+			return false // a required library (debug, irb) may read stdin as code
 		case strings.HasPrefix(a, "--"):
 			if k := strings.IndexByte(a, '='); k > 0 && in(spec.longCode, a[:k]) && k+1 < len(a) {
+				if !attachedCodeIsData(family, a[k+1:]) {
+					return false
+				}
 				data = true
 			} else if in(spec.value, a) {
 				i++
@@ -77,8 +125,16 @@ func stdinIsData(family string, rest []string) bool {
 		default:
 			runes := []rune(a)
 			for j := 1; j < len(runes); j++ {
+				if family == "perl" && runes[j] == 'd' {
+					return false // the debugger (-d, -wd) reads its commands on stdin
+				}
 				if in(spec.code, string(runes[j])) {
-					data = data || j+1 < len(runes)
+					if j+1 < len(runes) {
+						if !attachedCodeIsData(family, string(runes[j+1:])) {
+							return false
+						}
+						data = true
+					}
 					break
 				}
 				if !strings.ContainsRune(attachedCodeFlags[family], runes[j]) {
@@ -90,8 +146,8 @@ func stdinIsData(family string, rest []string) bool {
 	return data
 }
 
-// pyModuleProgram reports whether python's options run a module (-m mod, -mmod) that does not run its stdin, with no
-// -i switch (which reads stdin as code after the module), reading the options as InterpArgs does.
+// pyModuleProgram reports whether python's options run a module of stdinDataModules (-m mod, -mmod) with no -i
+// switch (which reads stdin as code after the module), reading the options as InterpArgs does.
 func pyModuleProgram(rest []string) bool {
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]
@@ -105,15 +161,7 @@ func pyModuleProgram(rest []string) bool {
 				if mod == "" && i+1 < len(rest) {
 					mod = rest[i+1]
 				}
-				if mod == "" || in(stdinRunnerModules, strings.SplitN(mod, ".", 2)[0]) {
-					return false
-				}
-				for _, x := range rest[i+1:] { // a later -i is an option of the module, but stay closed
-					if x == "-i" {
-						return false
-					}
-				}
-				return true
+				return in(stdinDataModules, mod)
 			}
 			if ch == 'i' || !in(PyFlags, string(ch)) && ch != 'W' && ch != 'X' {
 				return false
@@ -139,7 +187,7 @@ func (a *Analyzer) versionedInterpNoPush(name string, rest []string, ch stdinCha
 	if err := a.interpInlinePush(name, rest); err != nil {
 		return err
 	}
-	if !stdinProgram(name, rest) {
+	if !a.stdinProgram(name, rest) {
 		return nil
 	}
 	scan := append([]string(nil), ch.hs...)

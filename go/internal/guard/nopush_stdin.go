@@ -24,7 +24,7 @@ func (a *Analyzer) activeStdin(stdin *stdinChannel, piped bool, hstrs []string) 
 }
 
 // stdinProgram is a port of Analyzer.stdin_program.
-func stdinProgram(name string, rest []string) bool {
+func (a *Analyzer) stdinProgram(name string, rest []string) bool {
 	if !inlineCodeInterp(name) {
 		return false
 	}
@@ -39,7 +39,7 @@ func stdinProgram(name string, rest []string) bool {
 	if unknown {
 		return true
 	}
-	if ci >= 0 || stdinIsData(trimDigitsDots(iname), rest) {
+	if ci >= 0 || !a.interpStdinEnvSet() && stdinIsData(trimDigitsDots(iname), rest) {
 		return false
 	}
 	if si >= 0 && rePTStdinPath.MatchString(ptNormpath(rest[si])) {

@@ -818,6 +818,9 @@ func TestLooseStdinForwardedOnce(t *testing.T) {
 		`echo 'system("git push")' | timeout 5 ruby3.2`,
 		"env perl5.36 <<'EOF'\nsystem('git push');\nEOF",
 		`echo 'system("git push")' | env --weird grep perl5.36`, // no option model: every candidate keeps the stdin
+		`echo 'system("git push")' | env setarch x86_64 perl5.36`, // a command word that may run a later word
+		`echo 'system("git push")' | env ifne perl5.36`,
+		`echo 'system("git push")' | timeout 5 arch perl5.36`,
 	}
 	for _, role := range []string{"qa", "reviewer", "scout"} {
 		for _, cmd := range allowed {

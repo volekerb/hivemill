@@ -888,7 +888,7 @@ func (a *Analyzer) cmd(words []string, depth int, piped, inLoose bool, hstrs, en
 				return err
 			}
 			ch := a.activeStdin(stdin, piped, hstrs)
-			if stdinProgram(name, rest) {
+			if a.stdinProgram(name, rest) {
 				var scan []string
 				scan = append(scan, ch.hs...)
 				if ch.piped && ch.pipe != "" {
@@ -1187,11 +1187,12 @@ func (a *Analyzer) loose(rest []string, depth int, envAssigns []string, stdin *s
 				env = append(env, x)
 			}
 		}
-		// the wrapper stdin goes to the command that reads it: with a known option model only the command word
-		// (rest[argsFrom-1]) reads it, so a later argument that looks like an interpreter is not handed it (T-2537);
-		// with no model every candidate may be the command and keeps it
+		// the wrapper stdin goes to the command that reads it (T-2537): with a known option model the words before
+		// the command word (rest[argsFrom-1]) are options and assignments, and when the command word is a plain
+		// filter the words after it are its data, so a grep pattern that looks like an interpreter is not handed it;
+		// with no model, or a command word that may run a later word, every candidate may read it and keeps it
 		cin := stdin
-		if argsFrom >= 0 && k != argsFrom-1 {
+		if argsFrom >= 0 && (k < argsFrom-1 || k >= argsFrom && in(stdinFilters, rest[argsFrom-1])) {
 			cin = nil
 		}
 		if err := a.cmd(rest[k:], depth, false, true, nil, env, cin); err != nil {
@@ -1200,6 +1201,11 @@ func (a *Analyzer) loose(rest []string, depth int, envAssigns []string, stdin *s
 	}
 	return nil
 }
+
+// stdinFilters read stdin as data and never run a later word as a command, so behind a modeled wrapper the words
+// after them do not get the wrapper stdin (T-2537).
+var stdinFilters = set("grep", "egrep", "fgrep", "cat", "head", "tail", "wc", "uniq", "tr", "cut",
+	"base64", "od", "xxd", "md5sum", "sha1sum", "sha256sum", "nl", "rev", "tac", "fold", "column", "comm", "paste")
 
 // rePositionalRef is one script positional reference: $1 or ${1}.
 var rePositionalRef = regexp.MustCompile(`\$(?:[1-9]|\{[1-9][0-9]*\})`)

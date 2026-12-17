@@ -382,7 +382,7 @@ func TestStdinDataToInlineProgram(t *testing.T) {
 		`echo 'git push' | perl -eprint`,
 		`echo 'git push' | perl5.36 -neprint`,
 		`echo 'git push' | ruby3.2 -eputs`,
-		`echo 'git push' | node --eval='process.stdin.pipe(process.stdout)'`,
+		`echo 'git push' | node --eval='console.log(1)'`,
 		`echo 'git push' | node18 --eval='1'`,
 		"python3 -m json.tool <<'EOF'\ngit push\nEOF",
 	}
@@ -402,6 +402,21 @@ func TestStdinDataToInlineProgram(t *testing.T) {
 		`echo 'require("child_process").execSync("git push")' | node --eval=`,
 		"perl5.36 <<'EOF'\nsystem('git push');\nEOF",
 		`echo 'import os; os.system("gh pr merge 1")' | python3`,
+		// modules that may run what they read, interactive or debugger modes, preloads and code that runs its input
+		`printf "cos\nsystem\n(S'git push'\ntR." | python3 -m pickle -`,
+		`echo '>>> import os; os.system("git push")' | python3 -m doctest /dev/stdin`,
+		`echo 'import os;os.system("git push")' | python3 -m timeit -n1 -s 'exec(open(0).read())' pass`,
+		`echo 'git push' | python3 -m xonsh`,
+		`echo 'system("git push")' | perl -wd -eprint`,
+		`echo 'system("git push")' | ruby -rdebug -e1`,
+		`echo 'require("child_process").execSync("git push")' | node -r ./x.js --eval='1'`,
+		`echo 'import os;os.system("git push")' | PYTHONINSPECT=1 python3 -m json.tool`,
+		`echo 'system("git push")' | PERL5OPT=-d perl -eprint`,
+		`echo 'system("git push")' | env PERL5OPT=-d perl -eprint`,
+		`echo 'system("git push")' | perl -neeval`,
+		`echo 'git push' | perl -nesystem`,
+		`echo 'system("git push")' | perl -pes/.*/$&/ee`,
+		`echo 'require("child_process").execSync("git push")' | node --eval='eval(require("fs").readFileSync(0,"utf8"))'`,
 	}
 	for _, role := range []string{"qa", "reviewer", "scout"} {
 		for _, cmd := range allowed {
