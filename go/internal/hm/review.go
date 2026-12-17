@@ -187,6 +187,9 @@ func (r *Runner) reviewStage(run *Run) bool {
 	env := fmt.Sprintf("export HIVEMILL_PR=%s HIVEMILL_PR_URL=%s HIVEMILL_HEAD=%s HIVEMILL_BASE=%s HIVEMILL_TASK=%s; ",
 		shlex.Quote(pr), shlex.Quote(run.PRURL), shlex.Quote(head), shlex.Quote(or(run.Base, "main")), shlex.Quote(run.Task))
 	for {
+		if r.stopTotalBudget(run) {
+			return true
+		}
 		rc, text, done, err := r.reviewJob(run, head, env+cmd, limit)
 		if !done {
 			why := "waiting on review since " + rv.Since
@@ -238,6 +241,8 @@ func (r *Runner) reviewJob(run *Run, head, cmd string, limit time.Duration) (rc 
 	for _, j := range r.ciJobs() {
 		switch {
 		case j.Task != run.Task || !j.Review:
+		case j.unresolvedStart():
+			return 0, "", false, j.startPending()
 		case j.Head != head || j.Dropped || j.StartFailed:
 			r.dropCIJob(j) // another head's job has no use any more
 		default:

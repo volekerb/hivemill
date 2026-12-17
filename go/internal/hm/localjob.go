@@ -56,7 +56,9 @@ type ciJob struct {
 	Timeouts int `json:",omitempty"`
 	// InfraRetries: the earlier runs of this job that exited 75 (the gate could not test) and were queued again
 	InfraRetries int `json:",omitempty"`
-	// StartLost: the machine stopped answering during a start, so a process may run there that no pid here names
+	// Preparing fences a checkout until the launch intent replaces it. StartLost fences that intent until the
+	// receipt is durable. Older records can have StartLost with no Started or PID.
+	Preparing bool `json:",omitempty"`
 	StartLost bool `json:",omitempty"`
 	// Main: the project whose main head this job tests (mainci.go); it has no run
 	Main string `json:",omitempty"`
@@ -171,9 +173,26 @@ func (r *Runner) jobPlace(j *ciJob, lost *bool) place {
 	return place{r: r, machine: j.Machine, lost: lost}
 }
 
+// Neither absence of a PID nor an old result at a reusable path proves what happened to this launch.
+func (j *ciJob) unresolvedStart() bool { return j.StartLost || j.Preparing }
+
+func (j *ciJob) startHold() (state, action string) {
+	if j.StartLost {
+		return "launch unknown", "verify the original wrapper and result before retry"
+	}
+	return "preparing", "verify checkout completion before retry"
+}
+
+func (j *ciJob) startPending() error {
+	state, action := j.startHold()
+	return fmt.Errorf("%w %s: %s", errLocalCIRunning, state, action)
+}
+
 // ciJobState reads what the job's files and process say.
 func (r *Runner) ciJobState(j *ciJob) (string, int, error) {
 	switch {
+	case j.unresolvedStart():
+		return jobUnknown, 0, nil
 	case j.Failed != "":
 		return jobFailed, 0, nil
 	case j.Started.IsZero():
@@ -227,21 +246,26 @@ func (r *Runner) remoteJobState(j *ciJob) (string, int, error) {
 	return "", 0, fmt.Errorf("%w: %s: unreadable job state %q", errLocalCIMachine, j.Machine, firstLine(out))
 }
 
+type ciStartOutcome int
+
+const (
+	ciPreparationFailed ciStartOutcome = iota
+	ciLaunchUnknown
+	ciStarted
+)
+
 // startCIJob checks out exactly the head in a fresh detached worktree and starts gate_cmd there (docs/local-gate.md):
 // nothing uncommitted or untracked in the task clone can make it pass, and the clone itself is never touched.
-func (r *Runner) startCIJob(j *ciJob) error {
-	lost, timedOut := false, false
-	p := r.jobPlace(j, &lost)
-	fail := func(format string, a ...any) error {
-		// a command that timed out on another machine says as little about the head as a lost connection
-		lost = lost || (j.Machine != "" && timedOut)
+func (r *Runner) startCIJob(j *ciJob) (ciStartOutcome, error) {
+	p := r.jobPlace(j, nil)
+	fail := func(err error) (ciStartOutcome, error) {
+		j.Preparing, j.StartLost, j.Started = false, false, time.Time{}
 		r.removeCICheckout(j)
-		if lost {
-			return fmt.Errorf("%w: "+format, append([]any{errLocalCIMachine}, a...)...)
-		}
-		return fmt.Errorf("gate_cmd: "+format, a...)
+		return ciPreparationFailed, fmt.Errorf("gate_cmd: %w", err)
 	}
-	r.removeCICheckout(j) // what an earlier attempt left
+	if err := r.removeCICheckout(j); err != nil { // what an earlier attempt left
+		return ciPreparationFailed, err
+	}
 	if j.Float && j.Machine != "" {
 		_ = os.MkdirAll(filepath.Join(r.Env.StateDir(), "gate"), 0o700)
 	}
@@ -250,28 +274,41 @@ func (r *Runner) startCIJob(j *ciJob) error {
 		_ = os.MkdirAll(parent, 0o700)
 		dir, err := os.MkdirTemp(parent, j.Task+"-")
 		if err != nil {
-			return fail("%v", err)
+			return fail(err)
 		}
 		j.Checkout = dir
 	}
-	if rc, _, errs := p.git(j.Clone, "worktree", "add", "-q", "--detach", j.Checkout, j.Head); rc != 0 {
-		timedOut = rc == 124
-		return fail("cannot check out head %.12s: %s", j.Head, firstLine(errs))
+	// A checkout timeout cannot have launched a wrapper, but the checkout may
+	// still be writing. Preserve it until it can be safely reconciled.
+	j.Preparing, j.Reason, j.Seen = true, "", ""
+	if err := r.saveCIJob(j); err != nil {
+		return fail(err)
 	}
-	if rc, at, _ := p.git(j.Checkout, "rev-parse", "HEAD"); at != j.Head {
-		timedOut = rc == 124
-		return fail("the checkout is at %.12s, not at the head %.12s", at, j.Head)
+	checkoutFailure := func(rc int, err error) (ciStartOutcome, error) {
+		if j.Machine != "" && (rc == sshFailed || rc == 124) {
+			return ciPreparationFailed, fmt.Errorf("%w: %w", errLocalCIMachine, err)
+		}
+		if rc == 124 {
+			return ciPreparationFailed, err // keep Preparing until the interrupted operation is reconciled
+		}
+		return fail(err) // a definitive error may use the existing bounded fallback
+	}
+	if rc, _, errs := p.git(j.Clone, "worktree", "add", "-q", "--detach", j.Checkout, j.Head); rc != 0 {
+		return checkoutFailure(rc, fmt.Errorf("cannot check out head %.12s: exit %d: %s", j.Head, rc, firstLine(errs)))
+	}
+	if rc, at, _ := p.git(j.Checkout, "rev-parse", "HEAD"); rc != 0 || at != j.Head {
+		return checkoutFailure(rc, fmt.Errorf("cannot verify checkout of %.12s: exit %d, got %.12s", j.Head, rc, at))
 	}
 	if err := os.MkdirAll(j.Dir, 0o700); err != nil {
-		return fail("%v", err)
+		return fail(err)
 	}
 	result := filepath.Join(j.Dir, "result")
 	_ = os.Remove(result)
 	_ = os.Remove(filepath.Join(j.Dir, "pid"))
 	// recorded as started before the launch: a daemon that dies in between must not start a second copy beside it
-	j.Started, j.PID, j.StartLost, j.Reason, j.Seen = time.Now(), 0, false, "", ""
+	j.Preparing, j.Started, j.PID, j.StartLost = false, time.Now(), 0, true
 	if err := r.saveCIJob(j); err != nil {
-		return fail("%v", err)
+		return fail(err)
 	}
 	switch {
 	case j.Machine != "":
@@ -282,15 +319,14 @@ func (r *Runner) startCIJob(j *ciJob) error {
 			" 2>&1 </dev/null &\necho $! >" + shlex.Quote(path.Join(j.RDir, "pid")) + "\necho $!"
 		rc, out, errs := p.rsh("", 60*time.Second, script)
 		pid, err := strconv.Atoi(strings.TrimSpace(out))
-		if rc != 0 || err != nil {
-			timedOut = rc == 124
-			return fail("cannot start on %s: exit %d: %s", j.Machine, rc, firstLine(errs))
+		if rc != 0 || err != nil || pid <= 1 {
+			return ciLaunchUnknown, fmt.Errorf("%w: no launch receipt from %s: exit %d: %s", errLocalCIMachine, j.Machine, rc, firstLine(errs))
 		}
 		j.PID = pid
 	case r.Tools.Detach == nil: // no background jobs (tests that replace the tools): the job runs here and now
 		rc, _, _ := r.execProjectGate(j.Checkout, j.Cmd, time.Duration(j.LimitS)*time.Second, j.Dir)
 		if err := writeFile(result, strconv.Itoa(rc), 0o600); err != nil {
-			return fail("%v", err)
+			return ciLaunchUnknown, err
 		}
 	default:
 		env, run := jobEnv(), (*Run)(nil)
@@ -303,14 +339,19 @@ func (r *Runner) startCIJob(j *ciJob) error {
 		pid, err := r.Tools.Detach(j.Checkout, filepath.Join(j.Dir, "gate-cmd.log"), filepath.Join(j.Dir, "lock"), gateTimeoutEnv(env, time.Duration(j.LimitS)*time.Second),
 			"bash", "-c", ciWrapper, "hivemill-localci", j.Cmd, result)
 		if err != nil {
-			return fail("%v", err)
+			return fail(err) // detach returns an error only before cmd.Start succeeds
 		}
 		j.PID = pid
 		if run != nil {
 			_ = recordGroup(r.procFile(run.Task), pid, runMarker(run))
 		}
 	}
-	return nil
+	j.StartLost = false
+	if err := r.saveCIJob(j); err != nil {
+		j.StartLost = true // the intent on disk still owns this slot
+		return ciLaunchUnknown, err
+	}
+	return ciStarted, nil
 }
 
 // jobPID is the job's process: the recorded one, else (a daemon that died while it started the job) the one the wrapper
@@ -373,11 +414,8 @@ func jobEnv() []string {
 // killCIJob ends a job that still runs. An error means it may still run: its machine could not be reached.
 func (r *Runner) killCIJob(j *ciJob) error {
 	st, _, err := r.ciJobState(j)
-	if err == nil && st == jobQueued && j.StartLost {
-		if _, err := r.rshOK(j.Machine, "", 30*time.Second, orphanKill(j)+"; true"); err != nil {
-			return fmt.Errorf("%w: %w", errLocalCIMachine, err)
-		}
-		return nil
+	if st == jobUnknown {
+		return j.startPending()
 	}
 	if err == nil && st == jobGone {
 		return r.killCIOrphans(j)
@@ -403,9 +441,12 @@ func orphanKill(j *ciJob) string {
 		shlex.Quote(path.Join(j.RDir, "pid")), shlex.Quote(path.Join(j.RDir, "rc")))
 }
 
-func (r *Runner) removeCICheckout(j *ciJob) {
+func (r *Runner) removeCICheckout(j *ciJob) error {
+	if j.unresolvedStart() {
+		return j.startPending()
+	}
 	if j.Checkout == "" {
-		return
+		return nil
 	}
 	p := r.jobPlace(j, nil)
 	if j.Machine != "" {
@@ -416,17 +457,22 @@ func (r *Runner) removeCICheckout(j *ciJob) {
 	if j.Machine == "" {
 		_ = os.RemoveAll(j.Checkout)
 	} else {
-		_, _, _ = p.rsh("", 60*time.Second, "rm -rf "+shlex.Quote(j.Checkout)+" "+shlex.Quote(j.RDir))
+		if _, err := r.rshOK(j.Machine, "", 60*time.Second, "rm -rf "+shlex.Quote(j.Checkout)+" "+shlex.Quote(j.RDir)); err != nil {
+			return fmt.Errorf("%w: %w", errLocalCIMachine, err)
+		}
 	}
 	p.git(j.Clone, "worktree", "prune") // and what an interrupted call left behind
+	return nil
 }
 
 // dropCIJob ends a job and forgets it. A job that cannot be confirmed ended keeps its record, marked, so it still counts
 // against the cap and a later look ends it.
 func (r *Runner) dropCIJob(j *ciJob) bool {
 	if err := r.killCIJob(j); err != nil {
-		j.Dropped = true
-		_ = r.saveCIJob(j)
+		if !j.Dropped {
+			j.Dropped = true
+			_ = r.saveCIJob(j)
+		}
 		return false
 	}
 	r.removeCICheckout(j)
@@ -485,7 +531,13 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 		}
 		running[j.Machine] = append(running[j.Machine], name)
 		mainBusy[j.Main] = true
-		r.noteCIJob(j, j.Reason, seen)
+		if r.noteCIJob(j, j.Reason, seen) && j.unresolvedStart() {
+			state, action := j.startHold()
+			_ = r.Log.Emit("ci_gate.start_held", nil, Event{Data: map[string]any{
+				"task": j.Task, "head": j.Head, "machine": ciMachineLabel(j.Machine),
+				"review": j.Review, "state": state, "action": action,
+			}})
+		}
 	}
 	unknown := func(j *ciJob, err error) {
 		holds(j, jobUnknown) // unknown counts as running
@@ -502,6 +554,10 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 		}
 	}
 	for _, j := range r.ciJobs() {
+		if j.unresolvedStart() { // even a legacy zero-time job holds its slot and cannot enter jobGone recovery
+			holds(j, jobUnknown)
+			continue
+		}
 		if err := down[j.Machine]; err != nil {
 			if j.Started.IsZero() && !j.Dropped {
 				queued = append(queued, j)
@@ -595,7 +651,10 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 	r.sortQueuedCIJobs(queued)
 	usable := r.sharedProbe()
 	for _, j := range queued {
-		if j.Float && j.Started.IsZero() && !j.StartLost && !j.StartFailed && j.Failed == "" {
+		if j.unresolvedStart() {
+			continue
+		}
+		if j.Float && j.Started.IsZero() && !j.StartFailed && j.Failed == "" {
 			r.placeCIJob(j, running, down, usable)
 		}
 		if err := down[j.Machine]; err != nil {
@@ -615,11 +674,20 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 			r.noteCIJob(j, "main job busy for "+j.Main, "")
 			continue
 		}
-		if err := r.startCIJob(j); err != nil {
+		outcome, err := r.startCIJob(j)
+		if outcome == ciLaunchUnknown || j.Preparing {
+			if errors.Is(err, errLocalCIMachine) {
+				down[j.Machine] = err // no further requests to this machine in this pass
+			}
+			j.Reason = ciReason(err.Error())
+			holds(j, jobUnknown)
+			continue
+		}
+		if outcome == ciPreparationFailed {
 			j.Started, j.PID = time.Time{}, 0
 			errs[j.key()] = err
 			if errors.Is(err, errLocalCIMachine) {
-				down[j.Machine], j.StartLost = err, true
+				down[j.Machine] = err // unreachable before checkout
 				j.Reason = ciReason("machine down: " + err.Error())
 			} else if j.Float && j.Machine != "" && len(j.Avoid) < 3 {
 				// the shared machine could not start it (not a lost connection): try another place
@@ -635,11 +703,6 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 			_ = r.saveCIJob(j)
 			continue
 		}
-		if err := r.saveCIJob(j); err != nil {
-			_ = r.killCIJob(j) // an unrecorded job would run beyond the cap
-			errs[j.key()] = err
-			continue
-		}
 		if st, _, err := r.ciJobState(j); err != nil {
 			holds(j, jobUnknown)
 		} else if st == jobRunning {
@@ -651,17 +714,18 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 	return errs
 }
 
-// noteCIJob keeps what a scheduling look found on the job's record, writing only a change. It is only shown, so a
-// failed write changes nothing else.
-func (r *Runner) noteCIJob(j *ciJob, reason, seen string) {
+// noteCIJob reports whether a changed scheduling observation was saved.
+func (r *Runner) noteCIJob(j *ciJob, reason, seen string) bool {
 	reason = ciReason(reason)
 	if j.Reason == reason && j.Seen == seen {
-		return
+		return false
 	}
 	j.Reason, j.Seen = reason, seen
 	if err := r.saveCIJob(j); err != nil {
 		r.printf("%s: %v\n", j.Task, err)
+		return false
 	}
+	return true
 }
 
 func ciReason(s string) string { return strings.Join(strings.Fields(ScrubSecrets(s)), " ") }
@@ -675,6 +739,15 @@ func (r *Runner) CIQueue(now time.Time) []string {
 	for _, j := range r.ciJobs() {
 		state, since, reason := jobRunning, j.Started, ""
 		switch {
+		case j.unresolvedStart():
+			state, reason = j.startHold()
+			reason = ": " + reason
+			if since.IsZero() {
+				since = j.Queued
+			}
+			if j.Reason != "" {
+				reason += " (" + ciReason(j.Reason) + ")"
+			}
 		case j.Dropped || j.Seen == jobUnknown:
 			state = jobUnknown
 			if since.IsZero() {
@@ -987,6 +1060,8 @@ func (r *Runner) requestCIJob(run *Run, head, cmd string, limit time.Duration, l
 	for _, j := range r.ciJobs() {
 		switch {
 		case j.Task != run.Task || j.Review: // a review job is the review stage's (review.go)
+		case j.unresolvedStart():
+			return "", j.startPending()
 		case j.key() != want.key() || j.Head != head || (retry && j.Failed != ""):
 			r.dropCIJob(j) // an older head's job has no use any more
 		case r.staleCIJob(j, cmd, limit):
@@ -1015,6 +1090,7 @@ func (r *Runner) requestCIJob(run *Run, head, cmd string, limit time.Duration, l
 	if err := errs[job.key()]; err != nil {
 		if !errors.Is(err, errLocalCIMachine) {
 			r.forgetCIJob(job) // its owner has read why
+			return "", fmt.Errorf("%w start failed: %w", errLocalCIRunning, err)
 		}
 		return "", err
 	}
@@ -1030,11 +1106,14 @@ func (r *Runner) requestCIJob(run *Run, head, cmd string, limit time.Duration, l
 			st = jobQueued // the next look starts it
 		}
 		switch st {
+		case jobUnknown:
+			return "", j.startPending()
 		case jobDone:
 			return r.adoptCIJob(run, j, rc, logdir)
 		case jobFailed:
 			if j.StartFailed {
 				r.forgetCIJob(j)
+				return "", fmt.Errorf("%w start failed: %s", errLocalCIRunning, j.Failed)
 			}
 			return "", errors.New(j.Failed)
 		}

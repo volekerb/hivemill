@@ -12,7 +12,8 @@ import (
 // Defaults are the runner's own config keys (table hm_config). They are independent of the old pipeline's caps
 // (max_live_agents, max_total_claude, dispatch_max_per_tick are never read).
 var Defaults = map[string]string{
-	"goal_token_tally_s": "0", // cached local-transcript tally interval; 0 disables scans
+	"claude_auth_method": "claude.ai", // required authMethod from claude auth status
+	"goal_token_tally_s": "0",         // cached local-transcript tally interval; 0 disables scans
 	// the PR flow controller (docs/pr-flow.md)
 	"ci_queue_max_min": "40", "merge_train": "3", "stale_pr_min": "90",
 	"merge_refresh_max": "4",                 // successful base refreshes per run before a clean head merges behind main
@@ -55,6 +56,7 @@ var Defaults = map[string]string{
 	"usage_max_age_s":          "600",  // a usage reading older than this is unknown: dispatch is held (fail closed)
 	"usage_require_5h":         "on",   // on: an empty 5-hour field is unknown and holds dispatch
 	"retry_max":                "2",    // `hivemill task retry` attempts per task after its first run; then the owner decides
+	"task_total_budget_usd":    "off",  // combined task and judge sessions, including earlier attempts
 	"task_budget_usd":          "5",    // a run whose coding sessions cost more (API prices) is stopped and marked FAIL "budget"; off = none
 	"project_daily_budget_usd": "off",  // per project, sessions started today; reached = no new run in that project
 	"weekly_budget_usd":        "off",  // all runs, sessions started in the last 7 days; reached = no new run

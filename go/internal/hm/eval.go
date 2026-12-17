@@ -34,6 +34,9 @@ func (r *Runner) EvalStart(id, mode string) error {
 	if old, _ := r.Store.Run(id); old != nil && Active(old.State) {
 		return fmt.Errorf("%w: %s already has an active run (%s)", ErrRefused, id, old.State)
 	}
+	if why := r.totalBudgetReason(id); why != "" {
+		return fmt.Errorf("%w: %s", ErrRefused, why)
+	}
 	if why := r.runCapBlock(); why != "" {
 		return fmt.Errorf("%w: %s", ErrRefused, why)
 	}
@@ -217,6 +220,9 @@ func (r *Runner) evalFinish(run *Run, state, outcome string) {
 		}
 	}
 	_ = r.Log.Emit("eval.done", run, Event{Data: data})
+	if budgetFailed(run) {
+		return
+	} // preserve PR, branch, evidence and blocked status for the owner
 	_ = r.Store.TaskStatus(run.Task, "cancelled", "")
 	if run.EvalMode == EvalJudgeOnly {
 		_ = os.RemoveAll(filepath.Join(run.Worktree, ".hivemill"))

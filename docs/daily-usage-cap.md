@@ -2,33 +2,46 @@
 
 `hivemill config max_day_pct 10` holds new task runs after weekly plan usage
 increases by **more than 10 percentage points** from the daily baseline. Empty
-(default) disables it: `hivemill config max_day_pct ''`. Only the owner may change
-this setting or `day_start_hour` (0–23, default 8, runner local time).
+(default) disables it. Use `hivemill config max_day_pct ''` to turn it off.
+Only the owner may change this setting or `day_start_hour` (0–23, default 8,
+runner local time).
 
-The Go runner records the first fresh weekly reading after that boundary during
-an operational pass or task start. It records before run-capacity, memory and
-usage checks can refuse dispatch. Reports and obs pages only read accounting;
-opening a dashboard cannot establish or reset the baseline. State persists in
-`hm_config` under `meta:daily_usage`, serialized across runner channels. A failed
-accounting write refuses a new start; existing runs may continue advancing.
+## How the runner counts usage
 
-The observed high-water increase is retained when readings become stale, so an
-exceeded daily cap cannot reopen through the stale-usage probe. A new day resets
-the baseline. A fresh weekly percentage below the baseline also resets it, as
-in the original daily-cap task. This is a sampled quota guard, not a strict daily
-consumption meter: it cannot recover use before the first sample, distinguish a
-weekly reset from a corrected reading, or count usage across that reset. Active
-runs can exceed the threshold because this cap only controls new starts.
+The runner keeps the highest observed five-hour and seven-day percentages for
+each provider window, even when the daily cap is disabled. It considers the local
+reading and all available session machines. A newer reading of 17% cannot remove
+a 27% peak for the same reset time. The five-hour and seven-day caps hold at
+equality. The report shows the latest reading and identifies a blocking peak.
 
-`hivemill report` includes the observed daily increase and cap in percentage
-points. Missing readings still follow the existing usage gate and single-probe
-rules. A fresh reading from before today's boundary cannot establish today's
-baseline. Invalid configuration or corrupted saved accounting blocks dispatch.
+The first fresh weekly observation after the local day boundary establishes the
+daily baseline at the current weekly peak. Readings from before the boundary
+cannot establish it. A drop in the percentage alone never starts a new window.
+To replace a peak the runner needs a fresh sample taken at or after the recorded
+reset and showing a later reset time. A missing or contradictory reset time
+cannot release a hold. If the status line stops supplying reset times, check
+the usage source and obtain a fresh reading before resuming.
 
-This setting is independent of model-priced dollar budget estimates and actual
-billing. It uses the native runner's existing local/remote usage reader. It does
-not enable Python delegation, change deployed configuration, or migrate legacy
-`config` table values automatically.
+A provider reset within the local day preserves the points already spent. For
+example, a rise from 16% to 23% consumes seven points. If the week resets at
+06:00 and the next reading is 3%, the day's increase is ten points. At 4% the
+daily limit of ten holds. At 08:00 the next local day begins, independently of
+the provider limits.
 
-Before enabling the cap, update every dispatching runner, including pinned
-stable-channel binaries. Older binaries do not enforce this new setting.
+## Persistence and stale readings
+
+An operational pass or task start records usage before run capacity, memory and
+usage checks can refuse dispatch. Reports and obs pages only read accounting.
+All peaks share the existing `hm_config` row `meta:daily_usage` and lock across
+runner channels. The runner retains valid older daily baselines. Corrupted
+accounting or a failed write refuses a new start.
+
+A reading from an expired provider window cannot establish a fresh zero. The
+existing single idle probe can refresh stale data only when the required
+fields are present and no recorded cap would be bypassed. A stale report for
+a known current window can raise its peak but cannot prove a rollover.
+
+Use the same updated runner on every dispatching channel, including pinned
+stable binaries. An older writer can discard peak data. This sampled guard
+cannot recover consumption before observation or stop an active model turn.
+Model-priced estimates and billing use separate accounting.

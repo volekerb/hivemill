@@ -30,9 +30,27 @@ Install the gate outside the PR checkout so the PR cannot replace its own gate.
 PR and main jobs run on a `session_machines` machine that shares this machine's
 files (not clone mode, and it sees the project clone at the same path): the run's
 own machine when it has a free slot, else the shared machine with the most free
-slots, else this machine. Slots are counted per machine. An unreachable shared
-machine sends the job here; a job lost on a shared machine is queued again on
-another machine.
+slots, else this machine. Slots are counted per machine. A shared machine that
+fails its placement probe is skipped. A job that was confirmed started and then
+disappeared without a result can be queued again on another machine.
+
+The scheduler writes a checkout record before preparing the worktree and a
+launch record before invoking the wrapper. Check `hivemill health` after a
+timeout, disconnect or daemon restart.
+
+* **Preparing** means the wrapper has not been invoked. Verify that the checkout
+  operation has ended and check the exact head before attempting recovery.
+* **Launch unknown** means the runner lacks a durable receipt. Verify the
+  original machine, checkout, process identity and result for this job. An
+  absent PID, a reachable machine or a result file alone cannot prove which
+  attempt finished. Older `StartLost` records without a start time count too.
+
+An interrupted start keeps its checkout and its slot. The scheduler records a
+`ci_gate.start_held` event when it first sees the hold. It remains pending
+across passes and restarts. The runner will neither repeat the launch nor
+use an unverified result. Preserve the job file under `state/hivemill/localci/`
+for operator reconciliation. Keep older runners away from unresolved records.
+Automatic relocation of an interrupted checkout is deferred.
 
 `local_ci_jobs` defaults to one job per machine. A positive integer fixes that
 limit; `auto` sizes it from CPUs and available memory, using

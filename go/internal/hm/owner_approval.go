@@ -96,6 +96,9 @@ func ActionText(args []string) string {
 	return "hivemill " + strings.Join(q, " ")
 }
 
+// ranAction ends the recorded answer to a question whose action ran.
+func ranAction(args []string) string { return " (ran `" + ActionText(args) + "`)" }
+
 // EncodeAction is how an action is stored on its question.
 func EncodeAction(args []string) string {
 	b, _ := json.Marshal(args)
@@ -319,8 +322,11 @@ func (r *Runner) AnswerAction(id int64, text string, exec func(args []string) er
 	}
 	defer one.Close()
 	said := r.OwnerApproved.Said
-	answer := strings.TrimSpace(text) + " (ran `" + cmd + "`)"
-	if err := r.closeAsk(id, true, OwnerViaBoss(r.OwnerWords, answer), "owner", BossName); err != nil {
+	answer := OwnerViaBoss(r.OwnerWords, strings.TrimSpace(text)+ranAction(args))
+	if err := s.MarkActionRan(id, answer); err != nil { // without the marker the answer may hold the run again (ranMerge): that is the safe side
+		r.printf("question #%d: cannot record that its command ran: %v\n", id, err)
+	}
+	if err := r.closeAsk(id, true, answer, "owner", BossName); err != nil {
 		return true, err
 	}
 	if err := r.useOwnerMessage(fmt.Sprintf("%s #%d", said, id)); err != nil {

@@ -152,6 +152,7 @@ func TestHeldAnswerInterruptedClaimDoesNotReplay(t *testing.T) {
 
 func TestHeldAnswerReopensClosedSession(t *testing.T) {
 	r, s, run, sent, _ := answerFixture(t, "fix the acceptance proof")
+	trustFixtureHome(t, r.Env)
 	dir := filepath.Join(r.Env.Home, "roles", "hivemill")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
@@ -160,9 +161,6 @@ func TestHeldAnswerReopensClosedSession(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("{}"), 0600); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if err := os.WriteFile(filepath.Join(r.Env.UserHome, ".claude.json"), []byte("{}"), 0600); err != nil {
-		t.Fatal(err)
 	}
 	if err := s.AddSession(Session{SID: "held-session", Task: run.Task, Agent: run.Agent, Role: "task", Started: run.Dispatched}); err != nil {
 		t.Fatal(err)
@@ -173,7 +171,7 @@ func TestHeldAnswerReopensClosedSession(t *testing.T) {
 		switch args[0] {
 		case "ls":
 			if live {
-				return 0, fmt.Sprintf(`{"terminals":[{"name":%q,"state":"live","status":"idle"}]}`, run.Agent), ""
+				return 0, fmt.Sprintf(`{"terminals":[{"name":%q,"state":"live","agent":"claude-code","status":"idle"}]}`, run.Agent), ""
 			}
 			return 0, `{"terminals":[]}`, ""
 		case "run":

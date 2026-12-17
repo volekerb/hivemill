@@ -193,6 +193,14 @@ func (r *Runner) PickMachine() Placement {
 		if m != localMachine && !coreRead {
 			core, coreRead = r.coreName(), true
 		}
+		machine := m
+		if m == localMachine || m == core {
+			machine = ""
+		}
+		if why := r.failedClaudeAuth(machine); why != "" {
+			pl.Skipped = append(pl.Skipped, why)
+			continue
+		}
 		c := cand{name: m, key: m}
 		if m == localMachine || m == core {
 			mb := MemAvailableMB()
