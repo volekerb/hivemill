@@ -1025,7 +1025,19 @@ var filterBranchCmds = set("--setup", "--env-filter", "--tree-filter", "--index-
 
 // filterBranchState matches, as a word, a shell builtin or git-sh-setup helper that changes what later filters run.
 var filterBranchState = regexp.MustCompile(`(^|[^A-Za-z0-9_.-])(cd|pushd|popd|alias|unalias|git_editor|git_pager|` +
-	`GIT_EDITOR|GIT_PAGER|GIT_SEQUENCE_EDITOR)([^A-Za-z0-9_.-]|$)`)
+	`GIT_EDITOR|GIT_PAGER|GIT_SEQUENCE_EDITOR|filter_[A-Za-z0-9_]*|tempdir|workdir|orig_dir|for|read|getopts|select)` +
+	`([^A-Za-z0-9_.-]|$)`)
+
+// filterBranchAssign matches an assignment to a lower-case shell variable, the kind the script keeps its own state in.
+var filterBranchAssign = regexp.MustCompile(`(^|[\s;&|(){}])[a-z_][a-z0-9_]*\+?=`)
+
+// filterBranchStdinRun matches, as a word, an interpreter or stdin path that could run the data on stdin as code.
+var filterBranchStdinRun = regexp.MustCompile(`(^|[^A-Za-z0-9_.-])(sh|bash|dash|zsh|ksh|mksh|yash|ash|fish|csh|tcsh|` +
+	`busybox|python[0-9.]*|perl[0-9.]*|ruby|node|nodejs|deno|bun|php|lua|tclsh|wish|osascript|pwsh|xargs|parallel|` +
+	`source|\.|stdin|fd/0)([^A-Za-z0-9_.-]|$)`)
+
+// filterBranchStdin lists the filters that the script feeds commit data on stdin.
+var filterBranchStdin = set("--msg-filter", "--commit-filter", "--parent-filter", "--tag-name-filter")
 
 // filterBranchOrder is the order in which git-filter-branch.sh runs its filters.
 var filterBranchOrder = []string{"--setup", "--env-filter", "--tree-filter", "--index-filter", "--parent-filter",
@@ -1066,6 +1078,11 @@ scan:
 			return blockf("git filter-branch " + name + " " + pyRepr(val) + ": the value is dynamic and could become a " +
 				"filter that runs a command; write it literally")
 		}
+		// The script deletes and refills its temporary directory: it must not be a protected tree.
+		if name == "-d" && a.protHit(val, true, a.ccwd, a.ccwdKnown) {
+			return blockf("git filter-branch -d " + pyRepr(val) + ": the script deletes its temporary directory, " +
+				"which is a protected tree here")
+		}
 		if !isCmd {
 			continue
 		}
@@ -1075,9 +1092,18 @@ scan:
 		// The filters run through eval in one sh, so an alias or a cd in one carries into the later filters and
 		// commits, and git-sh-setup's eval helpers are defined there. Quotes are removed before the names are matched.
 		bare := strings.NewReplacer("\\\n", "", "'", "", "\"", "", "\\", "").Replace(val)
+		if m := filterBranchAssign.FindString(bare); m != "" {
+			return blockf("git filter-branch " + name + " " + pyRepr(val) + ": " + strings.TrimSpace(m) + " sets a " +
+				"shell variable, which can replace a filter the script runs later; use an upper-case name")
+		}
 		if m := filterBranchState.FindString(bare); m != "" {
 			return blockf("git filter-branch " + name + " " + pyRepr(val) + ": " + strings.Trim(m, " \t\n;&|()") +
 				" in a filter changes the shell the later filters run in; write the command out")
+		}
+		// These filters read the commit data on stdin, so a shell that reads its stdin would run that data.
+		if m := filterBranchStdinRun.FindString(bare); m != "" && in(filterBranchStdin, name) {
+			return blockf("git filter-branch " + name + " " + pyRepr(val) + ": " + strings.Trim(m, " \t\n;&|(){}") +
+				" could run the commit data the filter reads on stdin; use a command that only edits text")
 		}
 		if err := a.filterBranchInner(name, val, depth); err != nil {
 			return err

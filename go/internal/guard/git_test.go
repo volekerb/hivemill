@@ -986,6 +986,13 @@ func TestGitRunnersFiltersAndDiffOptions(t *testing.T) {
 		`git filter-branch --setup 'true \' --env-filter '` + push + `' HEAD`,
 		`git filter-branch --env-filter 'rm -rf .config/factory' --tree-filter 'cd ~' HEAD`,
 		`git filter-branch --env-filter "GIT_EDITOR='` + push + `' git_editor" HEAD`,
+		`git filter-branch -f --setup "filter_env='` + push + `'" HEAD`,
+		`git filter-branch -f --env-filter 'for filter_tree in sh; do :; done' HEAD`,
+		`git filter-branch -f --env-filter 'x=1' HEAD`,
+		`git filter-branch -f --msg-filter sh HEAD`,
+		`git filter-branch -f --commit-filter 'bash -s' HEAD`,
+		`git filter-branch -f -d ` + f.home + `/roles --msg-filter cat HEAD`,
+		`git filter-branch -f --msg-filter 'tr a b; . /dev/stdin' HEAD`,
 		`git filter-branch --index-filter 'git rm --cached --ignore-unmatch *.log' HEAD`,
 		`git --attr-source HEAD filter-branch --tree-filter '` + push + `' HEAD`,
 	} {
