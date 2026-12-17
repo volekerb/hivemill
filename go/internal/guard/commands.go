@@ -1975,7 +1975,7 @@ type downloadVerdict int
 const (
 	downloadRead    downloadVerdict = iota // all targets are listed
 	downloadUnread                         // a name from curl variables, or stdin settings that name a protected file
-	downloadTooMany                        // a URL stands for more file names than curlGlobMax
+	downloadTooMany                        // the URLs and names stand for more file names than curlGlobMax, or expandBytes in all
 )
 
 // downloadTargets lists the paths a curl or wget command writes, as far as its words tell. With downloadUnread there are
@@ -2105,9 +2105,10 @@ func (a *Analyzer) downloadTargets(name string, args []string, stdin stdinChanne
 	if len(dirs) == 0 {
 		dirs = []string{""}
 	}
+	budget := newExpandBudget() // one for the whole command, across its URLs and names (T-2536)
 	if byURL {
 		for _, w := range words {
-			names, ok := urlFileNames(name, expand(w), tree)
+			names, ok := urlFileNames(name, expand(w), tree, &budget)
 			if !ok && !onlyHeader { // also when an output option may name this one: which URL an option is for is not certain from the words
 				verdict = downloadTooMany
 			}
@@ -2128,6 +2129,16 @@ func (a *Analyzer) downloadTargets(name string, args []string, stdin stdinChanne
 				add(f)
 			} else {
 				add(strings.TrimRight(expand(d), "/") + "/" + expand(f))
+			}
+		}
+	}
+	for _, t := range targets { // persistHit expands the brace groups of a name with no expansion left
+		if verdict != downloadRead {
+			break
+		}
+		if strings.Contains(t, "{") && !strings.ContainsAny(t, "$`") {
+			if _, ok := braceExpandIn(t, &budget); !ok {
+				verdict = downloadTooMany
 			}
 		}
 	}
@@ -2370,6 +2381,13 @@ func curlGroup(u string) (i, j int, ok bool) {
 // curlGlob expands the {a,b} groups of a curl URL, also those with one entry. ok is false when there are more than
 // curlGlobMax: it stops there, and out is the unfinished list.
 func curlGlob(u string) (out []string, ok bool) {
+	b := newExpandBudget()
+	return curlGlobIn(u, &b)
+}
+
+// curlGlobIn is curlGlob within b (T-2536): the list it ends with is paid from b, entries and bytes. ok is false when
+// that is more than b has left; b is then unchanged and out is the unfinished list.
+func curlGlobIn(u string, b *expandBudget) (out []string, ok bool) {
 	out = []string{""}
 	var lit strings.Builder // the text since the last group with a choice
 	for {
@@ -2386,16 +2404,26 @@ func curlGlob(u string) (out []string, ok bool) {
 		}
 		alts := strings.Split(group, ",")
 		var next []string
+		size := 0 // bytes in next: a list is never larger than the one after it, so the last one is what counts
 		for _, o := range out {
 			for _, alt := range alts {
-				if len(next) == curlGlobMax {
+				n := len(o) + lit.Len() + len(alt)
+				if !b.fits(len(next)+1, size+n) {
 					return next, false
 				}
 				next = append(next, o+lit.String()+alt)
+				size += n
 			}
 		}
 		out = next
 		lit.Reset()
+	}
+	size := 0
+	for _, o := range out {
+		size += len(o) + lit.Len() + len(u)
+	}
+	if !b.take(len(out), size) {
+		return out, false
 	}
 	for i := range out {
 		out[i] += lit.String() + u
@@ -2444,10 +2472,9 @@ func curlFixedName(u string, end int) (fixed string, ok bool) {
 		switch strings.ReplaceAll(strings.ToLower(seg), "%2e", ".") {
 		case ".":
 		case "..":
-			if len(segs) == 0 {
-				return "", false // they lead back to a group
+			if len(segs) > 0 { // with none, it leads back into the groups: a fixed name after it still names the file
+				segs = segs[:len(segs)-1]
 			}
-			segs = segs[:len(segs)-1]
 		default:
 			segs = append(segs, seg)
 		}
@@ -2462,27 +2489,30 @@ func curlFixedName(u string, end int) (fixed string, ok bool) {
 }
 
 // urlFileNames lists the names a download of u gets on disk: the last part of its path, and with tree (wget's directory
-// options) the host and path with any number of leading directories cut. ok is false when u stands for too many names: out
-// then has u itself, as a word with an expansion.
-func urlFileNames(tool, u string, tree bool) (out []string, ok bool) {
+// options) the host and path with any number of leading directories cut. ok is false when u stands for too many names
+// for what is left of b: out then has u itself, as a word with an expansion.
+func urlFileNames(tool, u string, tree bool, b *expandBudget) (out []string, ok bool) {
 	if tool == "curl" && strings.Contains(u, "{") && !strings.Contains(u, "${") && !hasSubst(u) {
-		urls, ok := curlGlob(u)
+		urls, ok := curlGlobIn(u, b)
 		if !ok { // still fine when the groups that are too many have no part in the name
-			out = []string{"$" + u}       // persistHit reads a word with an expansion for the protected names in it
-			if strings.Contains(u, `\`) { // an escaped brace: curlGroup does not see where the groups end
+			out = []string{"$" + u} // persistHit reads a word with an expansion for the protected names in it
+			part, end := curlNamePart(u)
+			if strings.Contains(part, `\`) { // an escaped brace: curlGroup does not see where the groups end
 				return out, false
 			}
-			part, end := curlNamePart(u)
-			if urls, ok = curlGlob(part); !ok {
+			if urls, ok = curlGlobIn(part, b); !ok {
 				fixed, ok := curlFixedName(part, end)
-				if !ok {
+				if !ok || !b.take(1, len(fixed)) {
 					return out, false
 				}
 				urls = []string{fixed}
 			}
+			if !PersistCode(u) { // the names are known: the word only stays for a protected name in the groups
+				out = nil
+			}
 		}
 		for _, x := range urls {
-			names, _ := urlFileNames(tool, strings.ReplaceAll(x, "{", ""), tree) // no group is left
+			names, _ := urlFileNames(tool, strings.ReplaceAll(x, "{", ""), tree, nil) // no group is left
 			out = append(out, names...)
 		}
 		return out, true
@@ -2565,8 +2595,9 @@ func (a *Analyzer) persistDownload(name string, args []string, stdin stdinChanne
 	targets, verdict := a.downloadTargets(name, a.splitVars(args), stdin)
 	switch verdict {
 	case downloadTooMany:
-		return blockf("`" + name + "` with a URL that expands to more than " + strconv.Itoa(curlGlobMax) + " file names, too many to " +
-			"check against the protected config/init files; split the download into smaller ones")
+		return blockf("`" + name + "` with URLs or names that expand to more than " + strconv.Itoa(curlGlobMax) + " file names, or " +
+			strconv.Itoa(expandBytes>>20) + " MiB of them, in one command, too many to check against the protected config/init " +
+			"files; split the download into smaller ones")
 	case downloadUnread:
 		return blockf("`" + name + "` with an output name from its variables or from stdin settings, which cannot be checked against " +
 			"the protected config/init files; write the name out as an option")

@@ -903,3 +903,104 @@ func TestDownloadExpansionBounded(t *testing.T) {
 		c.allowed(cmd, "coder", "/tmp")
 	}
 }
+
+// TestDownloadExpansionPerCommand (T-2536): the expansion limit counts bytes as well as names, once for the whole
+// command across its URLs and names, also for a URL with a variable or a substitution, which skips curlGlob.
+func TestDownloadExpansionPerCommand(t *testing.T) {
+	persistFix(t)
+	group := func(n int, last string) string { return "{" + strings.Repeat("a,", n-1) + last + "}" }
+	pairs := func(n int) string { return strings.Repeat("{a,b}", n) }
+
+	t.Run("bytes", func(t *testing.T) {
+		long := strings.Repeat("x", expandBytes/2)
+		if _, ok := curlGlob("https://h/{a,b}/" + long); ok {
+			t.Error("curlGlob: two names of half the byte limit each fit")
+		}
+		if out, ok := curlGlob("https://h/{a}/" + long); !ok || len(out) != 1 {
+			t.Errorf("curlGlob: one long name: %d, %v", len(out), ok)
+		}
+		b := newExpandBudget()
+		if _, ok := braceExpandIn("/tmp/{a,b}/"+long, &b); ok {
+			t.Error("braceExpandIn: two names of half the byte limit each fit")
+		}
+		b = newExpandBudget()
+		if out, ok := braceExpandIn("/tmp/"+pairs(10), &b); !ok || len(out) != curlGlobMax || b.n != 0 {
+			t.Errorf("braceExpandIn: %d names, %v, %d left", len(out), ok, b.n)
+		}
+		b = newExpandBudget()
+		if _, ok := braceExpandIn("/tmp/"+pairs(11), &b); ok {
+			t.Error("braceExpandIn: 2048 names fit")
+		}
+		if !persistPath("/tmp/"+pairs(40), false, true) {
+			t.Error("persistPath: an oversized expansion is not refused")
+		}
+		// 600 names of 2 KiB each: within the name limit, over the byte limit
+		wide := "https://h/" + strings.Repeat("x", 2048) + group(600, "b")
+		if _, ok := curlGlob(wide); ok {
+			t.Error("curlGlob: 600 names of 2 KiB fit")
+		}
+		chk{t}.blocked("curl -O '"+wide+"'", "coder", "/tmp")
+		chk{t}.allowed("curl -O 'https://h/"+strings.Repeat("x", 512)+group(600, "b")+"'", "coder", "/tmp")
+	})
+
+	t.Run("per command", func(t *testing.T) {
+		c := chk{t}
+		g600, g512 := group(600, "b"), group(curlGlobMax/2, "b")
+		c.allowed("curl -O 'https://h/"+g600+"'", "coder", "/tmp")
+		c.blocked("curl -O 'https://h/"+g600+"' -O 'https://h/"+g600+"'", "coder", "/tmp")
+		c.blocked("curl --remote-name-all 'https://h/"+g600+"' 'https://h/x/"+g600+"'", "coder", "/tmp")
+		c.blocked("curl -O 'https://h/"+g600+"' -O 'https://h/${U}/"+g600+"'", "coder", "/tmp")
+		c.blocked("curl -O 'https://h/${U}/"+g600+"' -O 'https://h/${V}/"+g600+"'", "coder", "/tmp")
+		c.blocked("wget 'https://h/"+g600+"' 'https://h/x/"+g600+"'", "coder", "/tmp")
+		c.allowed("cd ~ && curl -O 'https://h/"+g512+"' -O 'https://h/x/"+g512+"'", "coder", "/tmp")
+		c.blocked("cd ~ && curl -O 'https://h/"+g512+"' -O 'https://h/x/"+group(curlGlobMax/2, ".bashrc")+"'", "coder", "/tmp")
+		err := Check("curl -O 'https://h/"+g600+"' -O 'https://h/"+g600+"'", "/tmp", "coder", false)
+		if err == nil || !strings.Contains(err.Error(), "more than 1024 file names") || !strings.Contains(err.Error(), "in one command") {
+			t.Errorf("the reason does not name the limit: %v", err)
+		}
+	})
+
+	t.Run("variable URL", func(t *testing.T) {
+		c := chk{t}
+		for _, cmd := range []string{"curl -O 'https://h/${UNSET}/" + pairs(40) + "'", "curl -O 'https://h/$(x)/" + pairs(40) + "'",
+			"curl -O \"https://h/$X/" + pairs(40) + "\"", "curl -O 'https://h/${UNSET}/" + group(curlGlobMax+1, "b") + "'",
+			"wget 'https://h/" + pairs(40) + "'"} {
+			c.blocked(cmd, "coder", "/tmp")
+		}
+		err := Check("curl -O 'https://h/${UNSET}/"+pairs(40)+"'", "/tmp", "coder", false)
+		if err == nil || !strings.Contains(err.Error(), "more than 1024 file names") {
+			t.Errorf("the reason does not name the limit: %v", err)
+		}
+		c.allowed("curl -O 'https://h/${UNSET}/{a,b}{c,d}'", "coder", "/tmp")
+		c.blocked("cd ~ && curl -O 'https://h/${UNSET}/{.bashrc,b}'", "coder", "/tmp")
+	})
+
+	t.Run("largest allowed", func(t *testing.T) {
+		c := chk{t}
+		c.allowed("cd ~ && curl -O 'https://h/${UNSET}/"+group(curlGlobMax, "b")+"'", "coder", "/tmp")
+		c.allowed("cd ~ && curl -O 'https://h/${UNSET}/"+pairs(10)+"'", "coder", "/tmp")
+		c.blocked("cd ~ && curl -O 'https://h/${UNSET}/"+group(curlGlobMax, ".bashrc")+"'", "coder", "/tmp")
+		c.blocked("cd ~ && curl -O 'https://h/${UNSET}/"+group(curlGlobMax+1, "b")+"'", "coder", "/tmp")
+	})
+}
+
+// TestDownloadReviewOverRefusals (T-2536): three downloads the T-2527 limit refused although every name is fixed, each
+// with a neighbour that stays refused.
+func TestDownloadReviewOverRefusals(t *testing.T) {
+	persistFix(t)
+	c := chk{t}
+	big := "{" + strings.Repeat("a,", curlGlobMax) + "b}"
+	// a parent step after the oversized group, then a fixed name
+	c.allowed("cd ~ && curl -O 'https://h/"+big+"/../package.tgz'", "coder", "/tmp")
+	c.allowed("cd ~ && curl -O 'https://h/x/"+big+"/y/../../package.tgz'", "coder", "/tmp")
+	c.blocked("cd ~ && curl -O 'https://h/"+big+"/../.bashrc'", "coder", "/tmp")
+	c.blocked("cd ~ && curl -O 'https://h/"+big+"/a/../..'", "coder", "/tmp")
+	// a backslash in the query only
+	c.allowed("cd ~ && curl -O 'https://h/a.tgz?q=\\x"+big+"'", "coder", "/tmp")
+	c.blocked("cd ~ && curl -O 'https://h/.bashrc?q=\\x"+big+"'", "coder", "/tmp")
+	c.blocked("cd ~ && curl -O 'https://h/"+big+"/x\\.zshrc?q=1'", "coder", "/tmp")
+	// the home folder as the output directory
+	c.allowed("curl --output-dir ~ -O 'https://h/"+big+"/a.tgz'", "coder", "/tmp")
+	c.blocked("curl --output-dir ~ -O 'https://h/"+big+"/.bashrc'", "coder", "/tmp")
+	c.blocked("curl --output-dir ~ -O 'https://h/a.tgz?q="+big[:len(big)-2]+".bashrc}'", "coder", "/tmp")
+}
