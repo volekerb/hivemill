@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -137,6 +138,11 @@ func (r *Runner) prepareLaunch(run *Run, l Launch) (*checkedLaunch, error) {
 	if remote {
 		h = Env{Home: remoteBase(run.RemoteHome), UserHome: run.RemoteHome}
 	}
+	// --add-dir grants access to the factory home, separately from the task
+	// clone. Only a local launch can use this host's Claude trust record.
+	if l.Machine == "" && !Trusted(h.UserHome, h.Home) {
+		return nil, fmt.Errorf("%w: cannot confirm trust for the factory home. %s", ErrTrustPrompt, TrustInstruction(h.Home))
+	}
 	env := sessionEnv(r.Env.UserHome, l.Name)
 	env["FACTORY_ROLE"], env["FACTORY_HOME"] = l.Role, h.Home
 	if err := prepareSessionDirs(env, l.Machine); err != nil { // before the l.Env overrides: they still apply
@@ -248,6 +254,19 @@ func (r *Runner) startSession(run *Run, checked *checkedLaunch) (string, error) 
 	} else {
 		args = append(args, "--session-id", sid)
 	}
+	if list, ok := Terminals(r.Tools); ok && alive(list, true, l.Name) {
+		// An earlier pass may have started the pane, not necessarily Claude.
+		// Never answer a dialog or close a pre-existing pane on this path.
+		if err := r.stuckAtTrust(l.Name); err != nil {
+			return "", err
+		}
+		for _, pane := range list {
+			if pane.Name == l.Name && pane.State == "live" && pane.Agent == "claude-code" {
+				return sid, nil
+			}
+		}
+		return "", fmt.Errorf("%w: %s has no live Claude agent", ErrSessionNotReady, l.Name)
+	}
 	argv := append(checked.argv, args...)
 	script := filepath.Join(dir, l.Name+".sh")
 	quoted := make([]string, len(argv))
@@ -287,10 +306,6 @@ func (r *Runner) startSession(run *Run, checked *checkedLaunch) (string, error) 
 	if on != "" {
 		runArgs = append(runArgs, "--on", on)
 	}
-	if list, ok := Terminals(r.Tools); ok && alive(list, true, l.Name) {
-		// idempotent: a terminal of this name already runs (a pass that crashed after starting it): adopt it
-		return sid, nil
-	}
 	if rc, _, errs := r.Tools.HC(append(runArgs, "sh", script)...); rc != 0 {
 		return "", fmt.Errorf("hc run %s: exit %d: %s", l.Name, rc, firstLine(errs))
 	}
@@ -327,24 +342,41 @@ func (r *Runner) startSession(run *Run, checked *checkedLaunch) (string, error) 
 	return sid, nil
 }
 
-// waitReady waits (one blocking loop on the local hc listing, no network) until the terminal reports an idle agent.
-// A session that shows Claude Code's workspace trust prompt is an error at once (StuckAtTrust): it would wait there
-// forever, and the runner never answers that prompt.
+// ErrSessionNotReady indicates that the pane did not establish readiness.
+// A timeout is not evidence that a resumed transcript is missing.
+var ErrSessionNotReady = errors.New("Claude session not ready")
+
+// Do not treat a trust dialog or unknown readiness as a missing transcript.
+func startupBlocked(err error) bool {
+	return errors.Is(err, ErrTrustPrompt) || errors.Is(err, ErrSessionNotReady) || errors.Is(err, errScreenUnavailable)
+}
+
+// waitReady requires both a live idle Claude agent and a readable screen.
+// Look before listing (a prompt can leave the agent as sh) and again before
+// kickoff (a prompt can also appear while the agent is reported idle).
 func (r *Runner) waitReady(name string, max time.Duration) error {
 	deadline := time.Now().Add(max)
 	for time.Now().Before(deadline) {
-		if err := r.stuckAtTrust(name); err != nil {
+		if err := r.stuckAtTrust(name); errors.Is(err, ErrTrustPrompt) {
 			return err
 		}
 		list, ok := Terminals(r.Tools)
-		for _, t := range list {
-			if ok && t.Name == name && t.Agent == "claude-code" && (t.Status == "idle" || t.Status == "done") {
-				return r.stuckAtTrust(name) // the prompt can show while the agent reads as idle
+		for _, pane := range list {
+			if !ok || pane.Name != name || pane.State != "live" || pane.Agent != "claude-code" || (pane.Status != "idle" && pane.Status != "done") {
+				continue
 			}
+			err := r.stuckAtTrust(name)
+			if errors.Is(err, ErrTrustPrompt) {
+				return err
+			}
+			if err == nil && time.Now().Before(deadline) {
+				return nil
+			}
+			break
 		}
-		time.Sleep(r.Poll)
+		time.Sleep(min(r.Poll, time.Until(deadline)))
 	}
-	return r.stuckAtTrust(name)
+	return fmt.Errorf("%w: %s after %s", ErrSessionNotReady, name, max)
 }
 
 // Prompt types text into a session (a warm resume: same session, same cache). It never types into the boss: the owner

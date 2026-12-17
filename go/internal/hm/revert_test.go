@@ -60,7 +60,6 @@ func TestAutoRevertEndToEnd(t *testing.T) {
 		}
 		return 0, "", ""
 	}
-	_ = os.WriteFile(filepath.Join(r.Env.UserHome, ".claude.json"), []byte(`{}`), 0o600)
 	_, _ = s.db.Exec(`UPDATE projects SET repo_path=?, gh_repo='zz/test' WHERE id='www'`, proj)
 	_, _ = s.db.Exec(`INSERT INTO config(key,value) VALUES('noreply_email','1+t@users.noreply.github.com')`)
 	red, _ := json.Marshal(map[string]any{"run": 42, "sha": bad, "url": "", "since": "t"})

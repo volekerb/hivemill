@@ -93,7 +93,7 @@ func (r *Runner) bossLaunch() error {
 	if err == nil {
 		err = r.launchedLive(BossName)
 	}
-	if err != nil && sid != "" && !errors.Is(err, ErrTrustPrompt) { // a transcript that is gone: a fresh session
+	if err != nil && sid != "" && !startupBlocked(err) { // a transcript that is gone: a fresh session
 		r.printf("boss: resume of %s failed (%v); starting a new session\n", sid, firstLine(err.Error()))
 		r.Close(BossName)
 		if err = r.launchBoss(""); err == nil {

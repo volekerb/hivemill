@@ -66,6 +66,7 @@ type fakeWorker struct {
 func placementRunner(t *testing.T, workers map[string]fakeWorker) (*Runner, *SQLite, *[]string) {
 	r, s := testRunner(t, "")
 	var calls []string
+	var pane string
 	r.Tools.HCCheck = nil // this fake also serves session preflights
 	r.Tools.HC = func(args ...string) (int, string, string) {
 		calls = append(calls, strings.Join(args, " "))
@@ -73,9 +74,18 @@ func placementRunner(t *testing.T, workers map[string]fakeWorker) (*Runner, *SQL
 			return 0, signedInClaude, ""
 		}
 		switch {
+		case args[0] == "run":
+			pane = flagValues(args, "--name")[0]
+		case args[0] == "kill":
+			pane = ""
+		case args[0] == "read":
+			return 0, "Welcome to Claude Code", ""
 		case args[0] == "server":
 			return 0, `{"core": {"name": "coord-core"}}`, ""
 		case args[0] == "ls":
+			if pane != "" {
+				return 0, fmt.Sprintf(`{"machines": [{"name": "w1", "state": "connected"}, {"name": "w-down", "state": "disconnected"}], "terminals":[{"name":%q,"state":"live","agent":"claude-code","status":"idle"}]}`, pane), ""
+			}
 			return 0, `{"machines": [{"name": "w1", "state": "connected"}, {"name": "w-down", "state": "disconnected"}], "terminals": []}`, ""
 		case args[0] == "exec" && args[1] == "--on":
 			w, ok := workers[args[2]]
@@ -233,7 +243,6 @@ func setupRoles(t *testing.T, r *Runner) {
 	for _, f := range []string{"task.json.in", "task.md", "task-judge.json.in", "task-judge.md"} {
 		_ = os.WriteFile(filepath.Join(r.Env.Home, "roles", "hivemill", f), []byte(`{}`), 0o644)
 	}
-	_ = os.WriteFile(filepath.Join(r.Env.UserHome, ".claude.json"), []byte(`{}`), 0o600)
 }
 
 func TestPlacedSessionEventsAndStatus(t *testing.T) {

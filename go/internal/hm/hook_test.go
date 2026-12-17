@@ -53,6 +53,7 @@ func testRunner(t *testing.T, actor string) (*Runner, *SQLite) {
 	}
 	t.Cleanup(func() { s.Close() })
 	e := Env{Home: home, UserHome: t.TempDir(), Actor: actor}
+	trustFixtureHome(t, e)
 	tools := Tools{
 		Git: func(repo string, args ...string) (int, string, string) {
 			switch args[0] {
