@@ -517,7 +517,6 @@ func TestGuardDeniedProofFailingStillBlocks(t *testing.T) {
 	if x := rec.Reruns[0]; x.ID != 1 || x.OK == nil || *x.OK {
 		t.Fatalf("the gate's run of the failing guarded proof: %+v", x)
 	}
-	run.NotRunReturns = r.notRunReturnLimit() // the worker rounds are used up: the owner hold applies
 	if !r.holdNotRun(run, rec, "s-1", guardedNote) {
 		t.Fatal("a guarded proof the gate saw fail did not hold the run")
 	}
@@ -589,5 +588,101 @@ func TestRequiredCheckNotRunAtRoundLimitHoldsForOwner(t *testing.T) {
 	got, _ := s.Run("T-0001")
 	if got.State != Held || !strings.HasPrefix(got.MergeHold, "required check not run: criterion 2") || len(*sent) != 0 {
 		t.Errorf("state %s hold %q prompts %q", got.State, got.MergeHold, *sent)
+	}
+}
+
+// The skip count is also the criterion number. Only the gate can settle the
+// report, and only for the command it actually ran on the current PR head.
+func TestNotRunInlineCounts(t *testing.T) {
+	const proof = "pnpm --dir packages/shops test"
+	const prefix = "- `" + proof + "`: exit 0, "
+	const counts = "`# pass 125`, `# fail 0`, 4 skipped"
+	const baseline = " as on main (main 124 tests, branch 129)"
+	const omitted = "Criterion 4 was not run"
+	const acceptance = "4. cmd: " + proof + " => exit 0"
+	head := strings.Repeat("a", 40)
+	for _, tc := range []struct {
+		name, line, result string
+		block              bool
+	}{
+		{"simple", prefix + "125 passed, 4 skipped", "passed", false},
+		{"plain", prefix + "# pass 125, # fail 0, 4 skipped", "passed", false},
+		{"inline", prefix + counts, "passed", false},
+		{"plain with baseline", prefix + "# pass 125, # fail 0, 4 skipped" + baseline, "passed", false},
+		{"other sizes", "* `" + proof + "`: exit 0, `# pass 9`, `# fail 0`, 12 skipped.", "passed", false},
+		{"baseline", prefix + counts + baseline, "passed", false},
+		{"omitted", omitted, "missing", true},
+		{"omitted but verified", omitted, "passed", false},
+		{"missing rerun", prefix + counts, "missing", true},
+		{"failed rerun", prefix + counts, "failed", true},
+		{"different head", prefix + counts, "stale", true},
+		{"different command", "Criterion 4: `make extra`: exit 0, " + counts, "passed", true},
+		{"unverified command", prefix + counts + ", `make extra` skipped", "passed", true},
+		{"command inside count", prefix + "`# pass 125; make extra`, `# fail 0`, 4 skipped", "passed", true},
+		{"no passing tests", prefix + "`# pass 0`, `# fail 0`, 4 skipped", "passed", true},
+		{"failed count", prefix + "`# pass 125`, `# fail 1`, 4 skipped", "passed", true},
+		{"required check", prefix + counts + "\nRequired check `make extra` was skipped", "passed", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, s, run, rec, sent := notRunReturnFixture(t, "")
+			if _, err := s.db.Exec("UPDATE tasks SET acceptance=? WHERE id=?", acceptance, run.Task); err != nil {
+				t.Fatal(err)
+			}
+			run.pr = &PR{State: "OPEN", HeadRefOid: head}
+			rec.Reruns = nil
+			if tc.result != "missing" {
+				ok := tc.result != "failed"
+				rec.Reruns = []Rerun{{ID: 4, OK: &ok}}
+			}
+			if tc.result == "stale" {
+				rec.Head = strings.Repeat("b", 40)
+			}
+			if blocked := r.holdNotRun(run, rec, "s-1", tc.line); blocked != tc.block {
+				t.Fatalf("blocked=%v, want %v for %q", blocked, tc.block, tc.line)
+			}
+			if !tc.block && (len(*sent) != 0 || run.Round != 1 || run.NotRunReturns != 0 || run.State != Working) {
+				t.Fatalf("state=%s round=%d returns=%d sends=%d", run.State, run.Round, run.NotRunReturns, len(*sent))
+			}
+		})
+	}
+}
+
+func TestGateHookInlineCounts(t *testing.T) {
+	const proof = "pnpm --dir packages/shops test"
+	const report = "- `" + proof + "`: exit 0, `# pass 125`, `# fail 0`, 4 skipped as on main (main 124 tests, branch 129)"
+	for _, rc := range []int{0, 1} {
+		t.Run(fmt.Sprintf("exit%d", rc), func(t *testing.T) {
+			r, s, run := notRunFixture(t, rejectedBody(report))
+			if _, err := s.db.Exec("UPDATE tasks SET acceptance=? WHERE id=?", "4. cmd: "+proof+" => exit 0", run.Task); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(run.Worktree, ".hivemill", "evidence.json"), []byte(`{"criteria":[{"id":4}]}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			ran := false
+			r.Tools.Sh = func(_ string, _ time.Duration, _ []string, argv ...string) (int, string) {
+				if argv[len(argv)-1] == proof {
+					ran = true
+					return rc, ""
+				}
+				return 0, ""
+			}
+			var out bytes.Buffer
+			if err := r.GateHook(strings.NewReader(`{"session_id":"s-1"}`), &out); err != nil {
+				t.Fatal(err)
+			}
+			got, err := s.Run(run.Task)
+			if err != nil || !ran {
+				t.Fatalf("gate reran proof=%v err=%v", ran, err)
+			}
+			// This fixture has unrelated gate problems (a dirty checkout).
+			// Only the missing-proof hold should depend on this rerun.
+			if held := strings.Contains(got.MergeHold, "required check not run: criterion 4"); held != (rc != 0) {
+				t.Fatalf("state=%s hold=%q output=%s", got.State, got.MergeHold, out.String())
+			}
+			if rc == 0 && (got.NotRunReturns != 0 || got.Round != 1) {
+				t.Fatalf("unexpected return to worker: %+v", got)
+			}
+		})
 	}
 }

@@ -162,7 +162,7 @@ func TestMainCIRedSetsRedMain(t *testing.T) {
 	if !f.r.requeueTimedOut(j, 124) || j.Timeouts != 1 {
 		t.Fatal("first timeout not requeued", j)
 	}
-	if err := f.r.startCIJob(j); err != nil {
+	if outcome, err := f.r.startCIJob(j); outcome != ciStarted || err != nil {
 		t.Fatal(err)
 	}
 	j.TimedOut = true

@@ -80,12 +80,13 @@ func (r *Runner) invalidateStaleGate(run *Run) bool {
 		r.Close(j)
 	}
 	run.LastGate, run.JudgeHead, run.HeldApproval, run.TierApproved, run.OwnerMerge = nil, "", nil, "", ""
+	run.TierApproval, run.JudgeApproval = nil, nil
 	run.Proven, run.Manual, run.MergeHold, run.Released, run.ReleasedTaskDigest = 0, 0, "", "", "" // the reviewer saw the old text
 	run.History = append(run.History, fmt.Sprintf("round %d: %s", run.Round, staleGateWhy))
 	_ = r.Store.Event(r.actor(), "task", run.Task, "run-gate-invalidated", staleGateWhy)
 	_ = r.Log.Emit("gate.invalidated", run, Event{Data: map[string]any{"why": staleGateWhy, "pr": run.PRURL, "head": run.Head}})
 	r.resumeAs(run, "resume", "The gate record does not verify the current task text, so that pass and any verdict on it no longer count. Meet the "+
-		"current text below, add an entry to .hivemill/evidence.json for every criterion, run /code-review, rewrite "+
+		"current text below, add an entry to .hivemill/evidence.json for every criterion except [runner] proofs, leave those to the gate, run /code-review, rewrite "+
 		".hivemill/findings.json, "+pushAndStop+".\n\nSpec:\n"+strings.TrimSpace(t.Spec)+"\n\nAcceptance criteria:\n"+
 		strings.TrimSpace(t.Acceptance))
 	return true
@@ -132,9 +133,12 @@ func (r *Runner) unrerun(run *Run, crit []Criterion, head string) ([]int, error)
 	if g := run.LastGate; g != nil && err == nil && g.TaskDigest == taskDigest(task) {
 		var covers bool
 		if covers, err = r.gateCovers(run, g.Head, head); covers {
-			for _, x := range g.Reruns {
-				if x.OK != nil && *x.OK {
-					passed[x.ID] = x.Kind
+			for _, c := range crit {
+				if c.RunnerOnly && g.Head != head {
+					continue
+				}
+				if x := g.passingProof(c); x != nil {
+					passed[c.ID] = x.Kind
 				}
 			}
 		}
@@ -198,6 +202,6 @@ func unrerunWhy(ids []int) string {
 	for i, n := range ids {
 		s[i] = strconv.Itoa(n)
 	}
-	return "no passing gate rerun on this head for criteria " + strings.Join(s, ", ") + ": record every criterion in " +
+	return "no passing gate rerun on this head for criteria " + strings.Join(s, ", ") + ": record every criterion except [runner] proofs in " +
 		".hivemill/evidence.json, run /code-review and rewrite .hivemill/findings.json so the gate reruns them"
 }

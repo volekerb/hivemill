@@ -274,6 +274,7 @@ type ObsSession struct {
 // ObsTask is one task of one factory: its scoreboard row, sessions and events. Task ids are per factory DB, so the
 // key is origin/task, where Origin is the machine that wrote the log and Machine the one the run was placed on.
 type ObsTask struct {
+	live      *Run     // current local run, never serialized
 	Key       string   `json:"key"`
 	Task      string   `json:"task"`
 	Goal      string   `json:"goal,omitempty"`
@@ -294,6 +295,7 @@ type ObsTask struct {
 
 // Obs is the whole model.
 type Obs struct {
+	proofs    []Event                // includes checks recorded by a machine without its own run
 	UsageRead ObsUsageRead           `json:"usage_read"`
 	dateRange obsDateRange           // report window; Now remains the live clock
 	Now       time.Time              `json:"now"`
@@ -391,6 +393,11 @@ func BuildObs(evs []Event, f ObsFilter, me string, local map[string]SessUsage, n
 		if !f.onMachine(e.Machine) && !inFilter[TaskKey(origin, e.TaskID)] {
 			continue
 		}
+		if e.Event == "gate.proof_run" {
+			proof := e
+			proof.Machine = origin
+			o.proofs = append(o.proofs, proof)
+		}
 		var t *ObsTask
 		if e.TaskID != "" && !noTaskRow(e.Event) {
 			k := TaskKey(origin, e.TaskID)
@@ -447,7 +454,12 @@ func BuildObs(evs []Event, f ObsFilter, me string, local map[string]SessUsage, n
 	for id, s := range o.Sessions {
 		costs[id] = s.Usage.USD
 	}
-	for _, t := range o.Tasks {
+	for key, t := range o.Tasks {
+		// A decision or a proof may name a task that never ran on this writer.
+		if onlySupportingEvents(t.Events) {
+			delete(o.Tasks, key)
+			continue
+		}
 		t.Row.finish(costs)
 		t.Rounds = len(t.Row.Judge) + t.Row.CIRounds
 		for sid := range t.Row.Sessions {
@@ -681,6 +693,9 @@ func (r *Runner) LoadObs(f ObsFilter, withPulled bool, now time.Time) (*Obs, err
 		}
 	}
 	o := BuildObs(evs, f, me, SessionUsages(r.Env.UserHome, uniq(ids)), now)
+	if err := r.reconcileObs(o, o); err != nil {
+		return nil, err
+	}
 	r.listMachines(o, sources, r.knownCoreName)
 	return o, nil
 }

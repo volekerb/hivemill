@@ -142,7 +142,8 @@ func usageMeter(name string, pct *float64, stop, full float64, reset time.Time, 
 // spendLimits reads the usage, the halt files and today's spend. project limits today's spend to one project.
 func (r *Runner) spendLimits(o *Obs, project string) *SpendLimits {
 	now := o.Now
-	u := r.newestUsage(now)
+	readings := r.usageReadings(now)
+	u := readings[len(readings)-1]
 	l := &SpendLimits{HaltPct: usageHaltPct}
 	var ov haltOverride
 	if readJSONFile(filepath.Join(r.Env.UserHome, ".config", "hivemill", "halt-override.json"), &ov) && ov.Pct > 0 &&
@@ -170,10 +171,10 @@ func (r *Runner) spendLimits(o *Obs, project string) *SpendLimits {
 	if l.Halted { // the halt has fired: the meter says so whatever the reading
 		l.Week.Word, l.Week.State = "full stop", "bad"
 	}
-	d := dailyUsageAt(r.Store, u, now)
-	l.DayOn, l.DayReady, l.DayLimit, l.DayProblem = d.limit > 0 || d.problem != "", d.Ready, d.limit, d.problem
-	if d.Ready {
-		l.DayPts = d.Peak - d.Base
+	d := usageAt(r.Store, now, readings...)
+	l.DayOn, l.DayReady, l.DayLimit, l.DayProblem = d.limit > 0 || d.problem != "", d.limit > 0 && d.Ready, d.limit, d.problem
+	if l.DayReady {
+		l.DayPts = d.points()
 	}
 	// Today's spend: sessions that started since local midnight, as the daily cap per project counts them.
 	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, localZone())

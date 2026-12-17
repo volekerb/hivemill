@@ -1,8 +1,10 @@
 package hm
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -173,8 +175,108 @@ func TestRiskModelByPathNotTier(t *testing.T) {
 }
 
 func TestRiskFailsClosedWithoutRules(t *testing.T) {
-	if risky, why := Risk(t.TempDir(), &Task{Project: "factory", Spec: "FILES: docs/x.md."}, nil); !risky || why != "tier rules unreadable" {
-		t.Errorf("unreadable rules: %v %q", risky, why)
+	home := riskHome(t)
+	path := filepath.Join(home, "ci", "tier_rules.json")
+	task := &Task{Project: "factory", Spec: "FILES: docs/x.md."}
+	const prefix = `{"docs_globs":[],"docs_excluded_prefixes":[],"tests_globs":[],
+		"sensitive_defs":{},"small_lines":10,"large_lines":20,"sensitive_paths":`
+	for _, data := range []string{"{", `{"sensitive_paths": ["ci/**"]}`, prefix + "null}", prefix + "[]}", prefix + `[" "]}`} {
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if risky, why := Risk(home, task, nil); !risky || why != "tier rules unreadable" {
+			t.Errorf("unreadable rules %s: %v %q", data, risky, why)
+		}
+	}
+}
+
+func TestModelRoutingTrustsOnlyCoordinatorRules(t *testing.T) {
+	home := t.TempDir()
+	task := &Task{Project: "factory", Spec: "FILES: docs/x.md."}
+	if risky, why := Risk(home, task, nil); risky || !strings.Contains(why, "built-in") {
+		t.Fatalf("standalone docs: risky=%v why=%q", risky, why)
+	}
+	if _, err := os.Stat(filepath.Join(home, "state")); !os.IsNotExist(err) {
+		t.Fatalf("routing should not create a cache: %v", err)
+	}
+	for _, rel := range []string{"ci", "ci/tier_rules.json"} {
+		t.Run(rel, func(t *testing.T) {
+			home := t.TempDir()
+			link := filepath.Join(home, rel)
+			if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join(riskHome(t), rel), link); err != nil {
+				t.Fatal(err)
+			}
+			if risky, why := Risk(home, task, nil); !risky || why != "tier rules unreadable" {
+				t.Errorf("redirected rules: risky=%v why=%q", risky, why)
+			}
+		})
+	}
+}
+
+// Use a standalone home, a real task clone and fake Herdr. The model flag is
+// the decision the provider actually receives at each launch.
+func TestStandaloneModelRouting(t *testing.T) {
+	for _, tc := range []struct {
+		name, scope, changed, coder, judge string
+	}{
+		{"docs only", "docs/run.md", "docs/run.md", "model", "model"},
+		{"sensitive scope", "go/internal/guard/**", "docs/run.md", "risk_model", "risk_model"},
+		{"sensitive diff", "docs/run.md", "go/internal/guard/rules.go", "model", "risk_model"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, s, _, calls := cloneRunner(t)
+			newFakePRs(r)
+			if err := s.SetCfg("session_machines", ""); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.db.Exec(`UPDATE projects SET id='factory'; UPDATE goals SET project_id='factory'`); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.SetProfile(ProjectProfile{ID: "factory", SensitivePaths: []string{"docs/**"}}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.db.Exec(`UPDATE tasks SET tier='T0',spec=?`, "FILES: "+tc.scope); err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			r.Out = &out
+			if err := r.Start("T-0001"); err != nil {
+				t.Fatal(err)
+			}
+			run := mustRun(t, s)
+			if run.Project != "factory" || run.Model != s.Cfg(tc.coder) {
+				t.Errorf("coder on %s chose %q, want %s", run.Project, run.Model, s.Cfg(tc.coder))
+			}
+			file := filepath.Join(run.Worktree, tc.changed)
+			if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(file, []byte("example\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			mustGit(t, run.Worktree, "add", tc.changed)
+			mustGit(t, run.Worktree, "commit", "-qm", "change")
+			run.Head, run.Tier = mustGit(t, run.Worktree, "rev-parse", "HEAD"), "T0"
+			if err := r.StartJudge(run); err != nil {
+				t.Fatal(err)
+			}
+			if len(run.Judges) != 1 {
+				t.Fatalf("no judge launched: state %s hold %q", run.State, run.MergeHold)
+			}
+			for agent, key := range map[string]string{run.Agent: tc.coder, run.Judges[0]: tc.judge} {
+				script, err := os.ReadFile(filepath.Join(r.Env.StateDir(), "spawn", agent+".sh"))
+				if err != nil || !runLine(*calls, "run --bg", "--name "+agent+" ") ||
+					!strings.Contains(string(script), "--model "+s.Cfg(key)+" ") {
+					t.Errorf("%s did not launch with %s: %v", agent, key, err)
+				}
+			}
+			if strings.Count(out.String(), "built-in ci/tier_rules.json") != 2 || strings.Contains(out.String(), "tier rules unreadable") {
+				t.Errorf("missing reason on RUN or JUDGE: %q", out.String())
+			}
+		})
 	}
 }
 
