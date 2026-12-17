@@ -48,7 +48,7 @@ func (a *Analyzer) versionedInterpNoPush(name string, rest []string, ch stdinCha
 	if !stdinProgram(name, rest) {
 		return nil
 	}
-	if ch.proc { // T-2493: same refusal as the interpreter branch in commands.go
+	if ch.proc && procStdinProgram(name, rest) { // T-2493: same refusal as the interpreter branch in commands.go
 		return blockf("`" + name + "` reading its program from a process substitution on stdin cannot be inspected; " +
 			"write the code to a file and run that")
 	}

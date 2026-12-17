@@ -37,6 +37,7 @@ type Analyzer struct {
 	fsChanged bool              // T-0783: an earlier command on this line may have changed the filesystem
 	cwdUnres  bool              // N3: after `cd ~nosuchuser`: ccwd stays the known path, the real directory is not known
 	ccwdKnown bool              // false where Python holds None: a `cd` target is only known at run time
+	inherit   *groupIn          // T-2540: stdin the next script() call inherits (a substitution or `sh -c` in a group)
 
 	// T-0805: mayCreate is set once a command that is not listingOnly has run on this line (it may have created the
 	// archive a later extraction reads); mayCreateBefore is its value before the current command.
@@ -229,6 +230,8 @@ type pcmd struct {
 	words []string
 	piped bool
 	hs    []string
+	qw    map[int]bool // T-2540: indexes of words that were quoted or escaped group words (markGroupWords)
+	from  int          // T-2540: 1 + the index of the first command of an unquoted command substitution in it; 0 = none
 }
 
 // redirSubstMatches is the finditer of r">[>|]?\s*[^\s;|&]*(?:\$\(|`)[^;|&\n]*" at worker-guard.py:973.
@@ -341,18 +344,30 @@ func (a *Analyzer) script(text string, depth int) error {
 			return blockf("herdr in an interpreter heredoc")
 		}
 	}
-	toks, pwords, err := ScriptTokensMarked(text)
+	inh := a.inherit // T-2540: the stdin a command substitution or `sh -c` script gets from around it
+	a.inherit = nil
+	defer func() { a.inherit = inh }()
+	gtext, gwords := markGroupWords(text)
+	toks, pwords, err := ScriptTokensMarked(gtext)
 	if err != nil {
 		return err
+	}
+	for k, v := range gwords {
+		if pwords == nil {
+			pwords = map[string]string{}
+		}
+		pwords[k] = v
 	}
 	toks = splitCloseRedirect(toks, pwords)
 	subs, err := ExtractSubs(text)
 	if err != nil {
 		return err
 	}
-	for _, sub := range subs {
-		if err := a.soft(a.script(sub, depth+1)); err != nil {
-			return err
+	if inh == nil { // with inherited stdin, the substitutions are read once, below, with it
+		for _, sub := range subs {
+			if err := a.soft(a.script(sub, depth+1)); err != nil {
+				return err
+			}
 		}
 	}
 	var cmds []pcmd
@@ -366,6 +381,9 @@ func (a *Analyzer) script(text string, depth int) error {
 	hds := map[int][]string{} // T-0882: heredoc bodies join the here-string stdin channel
 	trail := map[int]byte{}   // T-2493: subshell / process-substitution parens, by the command each piece ended
 	procIn := map[int]bool{}  // T-2493: commands whose stdin is `< <(…)`
+	otherIn := map[int]bool{} // T-2540: commands with an input redirect other than a heredoc or here-string
+	var curQ map[int]bool     // T-2540: quoted group words of cur
+	curFrom := 0              // T-2540: pcmd.from of cur
 	slotPop := 0
 	var stack []pcmd
 	assignOrReserved := func(w string) bool { return IsAssign(w) || in(Reserved, w) }
@@ -377,6 +395,12 @@ func (a *Analyzer) script(text string, depth int) error {
 		}
 		if v, ok := pwords[tok]; ok { // a quoted or escaped word made only of punctuation: data to find, as before for the rest
 			tok = v
+			if _, ok := gwords[toks[i]]; ok {
+				if curQ == nil {
+					curQ = map[int]bool{}
+				}
+				curQ[len(cur)] = true
+			}
 			if anyOf(cur, func(w string) bool { return pyBasename(w) == "find" }) {
 				cur = append(cur, tok) // find's expression goes on: -exec ls {} ';' -delete, \( -name x \) -delete
 				i++
@@ -422,6 +446,9 @@ func (a *Analyzer) script(text string, depth int) error {
 			if tok == "<" && hasNxt && strings.HasPrefix(nxt, "<(") {
 				procIn[len(cmds)] = true
 			}
+			if strings.Contains(tok, "<") && tok != "<<" && tok != "<<<" {
+				otherIn[len(cmds)] = true
+			}
 			if hasNxt && !IsPunct(nxt) {
 				if tok == "<<<" {
 					hs = append(hs[:len(hs):len(hs)], nxt)
@@ -451,23 +478,29 @@ func (a *Analyzer) script(text string, depth int) error {
 			for _, piece := range splitParens(tok) {
 				switch {
 				case piece == "(" && dollar:
-					stack = append(stack, pcmd{cur, piped, hs})
-					cur, piped, hs = nil, false, nil
+					from := curFrom
+					if from == 0 {
+						from = len(cmds) + 1
+					}
+					stack = append(stack, pcmd{words: cur, piped: piped, hs: hs, qw: curQ, from: from})
+					cur, piped, hs, curQ, curFrom = nil, false, nil, nil, 0
 				case piece == ")" && len(stack) > 0:
-					cmds = append(cmds, pcmd{cur, piped, hs})
+					cmds = append(cmds, pcmd{words: cur, piped: piped, hs: hs, qw: curQ, from: curFrom})
 					top := stack[len(stack)-1]
 					stack = stack[:len(stack)-1]
-					cur, piped, hs = top.words, top.piped, top.hs
+					cur, piped, hs, curQ, curFrom = top.words, top.piped, top.hs, top.qw, top.from
 					if anyOf(cur, func(w string) bool { return !assignOrReserved(w) }) {
 						cur = append(cur, "$SUB") // the substitution's value is an argument of that command
 					} else if n := len(cur); n > 0 && IsAssign(cur[n-1]) && in(tcEnvNames, strings.SplitN(cur[n-1], "=", 2)[0]) {
 						cur = append(append([]string(nil), cur[:n-1]...), cur[n-1]+"$SUB") // T-1498: a substitution in a toolchain env value (GOFLAGS=$(..)) is dynamic
 					}
 				default:
-					cmds = append(cmds, pcmd{cur, piped, hs})
-					cur, piped, hs = nil, strings.Contains(piece, "|"), nil
+					cmds = append(cmds, pcmd{words: cur, piped: piped, hs: hs, qw: curQ, from: curFrom})
+					cur, piped, hs, curQ, curFrom = nil, strings.Contains(piece, "|"), nil, nil, 0
 					switch {
-					case piece == "(" && (strings.Contains(tok, "<") || strings.Contains(tok, ">")):
+					case piece == "(" && strings.Contains(tok, ">") && !strings.Contains(tok, "<"):
+						trail[len(cmds)-1] = parenOut
+					case piece == "(" && strings.Contains(tok, "<"):
 						trail[len(cmds)-1] = parenProc
 					case piece == "(":
 						trail[len(cmds)-1] = parenSub
@@ -481,12 +514,12 @@ func (a *Analyzer) script(text string, depth int) error {
 		i++
 	}
 	for len(stack) > 0 { // unclosed $( ): analyse what we have
-		cmds = append(cmds, pcmd{cur, piped, hs})
+		cmds = append(cmds, pcmd{words: cur, piped: piped, hs: hs, qw: curQ, from: curFrom})
 		top := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
-		cur, piped, hs = top.words, top.piped, top.hs
+		cur, piped, hs, curQ, curFrom = top.words, top.piped, top.hs, top.qw, top.from
 	}
-	cmds = append(cmds, pcmd{cur, piped, hs})
+	cmds = append(cmds, pcmd{words: cur, piped: piped, hs: hs, qw: curQ, from: curFrom})
 	// pipeSrcFor is the echo|printf literal or cat heredoc text piped into cmds[n], skipping tee/cat links.
 	pipeSrcFor := func(n int) string {
 		k := n - 1
@@ -514,7 +547,24 @@ func (a *Analyzer) script(text string, depth int) error {
 		}
 		return pipeSrc
 	}
-	groups := groupStdin(cmds, trail, procIn, hds, pipeSrcFor)
+	groups, union, ok := groupStdin(cmds, trail, procIn, otherIn, hds, reFdInRedirect.MatchString(text), pipeSrcFor)
+	if !ok || (inh != nil && len(cmds)*(1+len(inh.texts)) > maxGroupStdinWork) {
+		return blockf("too much nested group stdin to scan; split the command")
+	}
+	if inh != nil {
+		union.texts = append(union.texts, inh.texts...)
+		union.proc = union.proc || inh.proc
+	}
+	if len(subs) > 0 && (len(union.texts) > 0 || union.proc) { // T-2540: a quoted substitution reads the stdin around it
+		for _, sub := range subs {
+			a.inherit = &union
+			err := a.soft(a.script(sub, depth+1))
+			a.inherit = nil
+			if err != nil {
+				return err
+			}
+		}
+	}
 	for n, c := range cmds {
 		if !a.HQ {
 			for _, r := range reds {
@@ -535,7 +585,14 @@ func (a *Analyzer) script(text string, depth int) error {
 		a.pipeSrc = pipeSrc
 		stdinHS := append(append([]string{}, c.hs...), hds[n]...)
 		chin := &stdinChannel{piped: c.piped, hs: stdinHS, pipe: pipeSrc, proc: procIn[n]}
-		if g := groups[n]; g != nil { // T-2493: the stdin of an enclosing group is scanned too
+		if g := groups[n]; g != nil || inh != nil { // T-2493: the stdin of an enclosing group is scanned too
+			if g == nil {
+				g = &groupIn{}
+			}
+			if inh != nil { // T-2540: and the stdin around a command substitution or `sh -c` script
+				g.texts = append(g.texts[:len(g.texts):len(g.texts)], inh.texts...)
+				g.proc = g.proc || inh.proc
+			}
 			chin.hs = append(chin.hs, g.texts...)
 			chin.group = g.texts
 			// an inherited process substitution is kept even when the command has stdin of its own: fd numbers,

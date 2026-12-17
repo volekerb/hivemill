@@ -3,6 +3,7 @@ package guard
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestScriptTokensEchoPipe(t *testing.T) {
@@ -56,12 +57,12 @@ func TestStdinScanEchoPipe(t *testing.T) {
 			continue
 		}
 		for _, piece := range splitParens(tok) {
-			cmds = append(cmds, pcmd{cur, piped, nil})
+			cmds = append(cmds, pcmd{words: cur, piped: piped})
 			cur, piped = nil, strings.Contains(piece, "|")
 		}
 		i++
 	}
-	cmds = append(cmds, pcmd{cur, piped, nil})
+	cmds = append(cmds, pcmd{words: cur, piped: piped})
 	if len(cmds) != 2 || !cmds[1].piped {
 		t.Fatalf("cmds=%#v", cmds)
 	}
@@ -154,6 +155,93 @@ func TestStdinScanEnclosingGroup(t *testing.T) {
 		for _, cmd := range allowed {
 			if err := Check(cmd, "", role, false); err != nil {
 				t.Errorf("%s %q: refused (%v), want allowed", role, cmd, err)
+			}
+		}
+	}
+}
+
+// TestGroupStdinReviewFollowups covers the T-2540 follow-ups to the enclosing-group stdin scan (T-2493).
+func TestGroupStdinReviewFollowups(t *testing.T) {
+	push := "import subprocess; subprocess.run(['git','push'])"
+	hd := func(head string) string { return head + " <<'E'\n" + push + "\nE" }
+	refused := []string{
+		// (1) a stray process-substitution frame must not drop the group's stdin when it unwinds
+		hd("(python3; echo \">(\")"),
+		hd("(python3; echo '<(')"),
+		// (2) quoted or escaped group words are plain words, as the shell reads them
+		hd("{ python3; \"}\"; \"{\"; }"),
+		hd("{ python3; \\}; \\{; }"),
+		hd("{ python3; '}'; }"),
+		hd("while read x; do python3; \"done\"; \"do\"; done"),
+		// (3) a substitution, a shell or an output process substitution in a group reads the group's stdin
+		hd("{ x=$(python3); }"),
+		hd("{ x=\"$(python3)\"; }"),
+		hd("{ x=`python3`; }"),
+		hd("{ echo \"$(python3)\"; }"),
+		hd("{ sh -c python3; }"),
+		hd("{ bash -c 'python3'; }"),
+		"{ bash; } <<'E'\ngit push\nE",
+		"{ sh -s; } <<< 'git push'",
+		"echo \"" + push + "\" > >(python3)",
+		"echo \"" + push + "\" | tee >(python3)",
+		"{ echo \"" + push + "\"; } > >(python3)",
+		"{ x=$(python3); } < <(echo 'print(1)')",
+		"{ bash; } < <(echo 'print(1)')",
+	}
+	for _, role := range []string{"qa", "researcher"} {
+		for _, cmd := range refused {
+			if err := Check(cmd, "", role, false); err == nil {
+				t.Errorf("%s %q: allowed, want refused", role, cmd)
+			}
+		}
+	}
+
+	// (4) long nested input: refused quickly, not scanned in quadratic time
+	var b strings.Builder
+	const depth = 5000
+	for i := 0; i < depth; i++ {
+		b.WriteString("{ ")
+	}
+	b.WriteString("python3; ")
+	for i := 0; i < depth; i++ {
+		b.WriteString("} <<< x; ")
+	}
+	start := time.Now()
+	if err := Check(b.String(), "", "qa", false); err == nil {
+		t.Errorf("deeply nested group stdin: allowed, want refused")
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("deeply nested group stdin took %v", d)
+	}
+
+	// (5) the json formatting module reads data, not a program; an inner stdin source replaces an outer
+	// process substitution. Their neighbours stay refused.
+	allowed := []string{
+		"python3 -m json.tool < <(echo '{}')",
+		"{ python3 -m json.tool; } < <(echo '{}')",
+		"{ python3 <<< 'print(1)'; } < <(echo x)",
+		"{ python3 <<'X'\nprint(1)\nX\n} < <(echo x)",
+		"{ { python3; } <<< 'print(1)'; } < <(echo x)",
+	}
+	neighbours := []string{
+		"python3 -m code < <(echo 'print(1)')",
+		"python3 -i -m json.tool < <(echo 'print(1)')",
+		"{ python3; } < <(echo 'print(1)')",
+		"{ python3 <<< 'print(1)' 0<&3; } 3< <(echo 'print(1)')",
+		"{ python3 3<<< 'print(1)'; } < <(echo 'print(1)')",
+		"{ python3 <<< 'print(1)' < <(echo 'print(1)'); }",
+		"{ python3 <<< \"" + push + "\"; } < <(echo x)",
+		"python3 -m json.tool <<< x; python3 < <(echo 'print(1)')",
+	}
+	for _, role := range []string{"qa", "researcher"} {
+		for _, cmd := range allowed {
+			if err := Check(cmd, "", role, false); err != nil {
+				t.Errorf("%s %q: refused (%v), want allowed", role, cmd, err)
+			}
+		}
+		for _, cmd := range neighbours {
+			if err := Check(cmd, "", role, false); err == nil {
+				t.Errorf("%s %q: allowed, want refused", role, cmd)
 			}
 		}
 	}
