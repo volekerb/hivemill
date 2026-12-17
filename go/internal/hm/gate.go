@@ -991,15 +991,20 @@ func (r *Runner) runFor(agent string) *Run {
 	return nil
 }
 
-func (r *Runner) noteSession(run *Run, sid, agent string) {
+func (r *Runner) noteSession(run *Run, sid, agent string) error {
 	if sid == "" {
-		return
+		return nil
 	}
 	role := "task"
 	if strings.Contains(agent, "judge") {
 		role = "judge"
 	}
-	_ = r.Store.AddSession(Session{SID: sid, Task: run.Task, Role: role, Agent: agent, Started: nowISO()})
+	session := Session{SID: sid, Task: run.Task, Role: role, Agent: agent, Started: nowISO()}
+	if r.totalBudgetOn() {
+		return r.recordBudgetSession(session)
+	}
+	_ = r.Store.AddSession(session)
+	return nil
 }
 
 // answerGuardStop handles a stop on a worker-guard block: it keeps the session going with the remedy (the run's first
@@ -1126,7 +1131,13 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 	if err != nil || run == nil || run.State != Working {
 		return err
 	}
-	r.noteSession(run, h.SessionID, r.Env.Actor)
+	if err := r.noteSession(run, h.SessionID, r.Env.Actor); err != nil {
+		r.fail(run, err.Error())
+		return nil
+	}
+	if r.stopTotalBudget(run) {
+		return nil
+	}
 	// Saved before the checks, so a hook that is killed leaves its start behind: idleWatch reads it.
 	run.HookStarted, run.IdleSince = nowISO(), ""
 	_ = r.Store.PutRun(run)
@@ -1385,6 +1396,8 @@ func (r *Runner) SessionHook(in io.Reader) error {
 	if run == nil || h.SessionID == "" {
 		return nil
 	}
-	r.noteSession(run, h.SessionID, r.Env.Actor)
+	if err := r.noteSession(run, h.SessionID, r.Env.Actor); err != nil {
+		return err
+	}
 	return r.Store.AgentSession(r.Env.Actor, h.SessionID)
 }

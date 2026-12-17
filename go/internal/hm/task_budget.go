@@ -106,6 +106,14 @@ func (r *Runner) taskLimit(task string) (limit float64, own *TaskBudget, ok bool
 
 // TaskBudgetLine is the effective limit of task and its source, for `task show` and `run status`.
 func (r *Runner) TaskBudgetLine(task string) string {
+	line := r.codingBudgetLine(task)
+	if cap := r.Store.Cfg(totalBudgetKey); cap != "off" {
+		line += fmt.Sprintf(", combined cap $%s (%s)", cap, totalBudgetKey)
+	}
+	return line
+}
+
+func (r *Runner) codingBudgetLine(task string) string {
 	limit, own, ok := r.taskLimit(task)
 	switch {
 	case !ok:

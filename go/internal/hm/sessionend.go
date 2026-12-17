@@ -88,7 +88,7 @@ func (r *Runner) endSessions(run *Run) float64 {
 	for i, s := range sess {
 		ids[i] = s.SID
 	}
-	r.syncTranscripts(run, ids)
+	synced := r.syncTranscripts(run, ids) == nil
 	use := SessionUsages(r.Env.UserHome, ids)
 	total := 0.0
 	for _, s := range sess {
@@ -97,6 +97,14 @@ func (r *Runner) endSessions(run *Run) float64 {
 		total += c
 		_ = r.Log.Emit("session.ended", run, Event{Session: s.SID, Role: s.Role, Model: s.Model, Effort: s.Effort, CostUSD: &c,
 			Data: u.data()})
+	}
+	// The final response may arrive after the Stop hook checked the cap.
+	// Reconcile strict, unrounded totals after the end records without
+	// starting another remote sync or changing the terminal outcome.
+	if synced && len(ids) > 0 && r.totalBudgetOn() {
+		if _, err := r.totalTaskCost(run.Task, nil, false); err != nil {
+			r.printf("%s: final task spend unchanged: %v\n", run.Task, err)
+		}
 	}
 	return total
 }

@@ -212,6 +212,9 @@ func (r *Runner) startSession(run *Run, checked *checkedLaunch) (string, error) 
 	task, goal := l.Task, ""
 	if run != nil {
 		task, goal = run.Task, run.Goal
+		if why := r.totalBudgetReason(task); why != "" {
+			return "", totalBudgetStop(why)
+		}
 	}
 	var settings string
 	var err error
@@ -302,11 +305,6 @@ func (r *Runner) startSession(run *Run, checked *checkedLaunch) (string, error) 
 		r.Close(l.Name) // never answer the prompt: the owner trusts the folder, then the run is retried
 		return "", err
 	}
-	if l.Kickoff != "" { // the boss starts with no prompt: the owner types first
-		if rc, _, errs := r.Tools.HC("send", l.Name, l.Kickoff); rc != 0 {
-			return sid, fmt.Errorf("hc send %s: exit %d: %s", l.Name, rc, firstLine(errs))
-		}
-	}
 	role := "task"
 	if l.Role == "task-judge" {
 		role = "judge"
@@ -314,12 +312,27 @@ func (r *Runner) startSession(run *Run, checked *checkedLaunch) (string, error) 
 	if l.SessRole != "" {
 		role = l.SessRole
 	}
+	session := Session{SID: sid, Task: task, Role: role, Agent: l.Name, Model: l.Model, Effort: l.Effort, Started: nowISO()}
+	capped := run != nil && r.totalBudgetOn()
+	if capped {
+		if err := r.recordBudgetSession(session); err != nil {
+			r.Close(l.Name)
+			return "", err
+		}
+	}
+	if l.Kickoff != "" { // the boss starts with no prompt: the owner types first
+		if rc, _, errs := r.Tools.HC("send", l.Name, l.Kickoff); rc != 0 {
+			return sid, fmt.Errorf("hc send %s: exit %d: %s", l.Name, rc, firstLine(errs))
+		}
+	}
 	kind := "first"
 	if l.Resume != "" {
 		kind = "resume"
 	}
 	r.recordPrompt(run, role, kind, l.Kickoff)
-	_ = r.Store.AddSession(Session{SID: sid, Task: task, Role: role, Agent: l.Name, Model: l.Model, Effort: l.Effort, Started: nowISO()})
+	if !capped {
+		_ = r.Store.AddSession(session)
+	}
 	_ = r.Store.Event(r.actor(), "agent", l.Name, "spawn", map[string]string{"role": l.Role, "model": l.Model, "lane": "option-b",
 		"machine": machineLabel(l.Machine)})
 	_ = r.Log.Emit("session.started", run, Event{Session: sid, Role: role, Model: l.Model, Effort: l.Effort,

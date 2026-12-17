@@ -491,8 +491,12 @@ func readFileContext(ctx context.Context, path string, user func(string) bool, e
 			if decodeErr == nil && l.Message.Usage != nil && l.Message.ID != "" && l.Message.Model != "" &&
 				l.Message.Model != "<synthetic>" && !l.Timestamp.IsZero() {
 				key := l.Message.ID + "\x00" + l.RequestID
-				if !seen[key] {
-					seen[key] = true
+				// A nil seen map leaves duplicate handling to a caller that
+				// reconciles partial and final usage for each response.
+				if seen == nil || !seen[key] {
+					if seen != nil {
+						seen[key] = true
+					}
 					isFirst := first
 					first = false
 					u := l.Message.Usage

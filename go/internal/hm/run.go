@@ -609,6 +609,10 @@ func (r *Runner) launchCheckedTask(run *Run, checked *checkedLaunch, kickoff str
 }
 
 func (r *Runner) taskLaunchFailed(run *Run, err error) error {
+	if stop, ok := err.(totalBudgetStop); ok {
+		r.fail(run, string(stop))
+		return err
+	}
 	if !r.requeueUnchecked(run, err, "") {
 		r.fail(run, "the session did not start: "+err.Error())
 		_ = r.Store.PutRun(run)
@@ -844,6 +848,9 @@ func (r *Runner) resumeAs(run *Run, kind, text string) {
 	if r.mergedNoRound(run) {
 		return
 	}
+	if r.stopTotalBudget(run) {
+		return
+	}
 	// The last round's findings describe an older head: keep them as findings-rN.json, so the new round's mid-work stops
 	// are deferred until the session writes fresh findings.
 	if run.Worktree != "" {
@@ -882,6 +889,10 @@ func (r *Runner) resumeAs(run *Run, kind, text string) {
 		send = func(name, text string) error { return r.resumeSession(run, name, text) }
 	}
 	if err := send(run.Agent, text); err != nil {
+		if stop, ok := err.(totalBudgetStop); ok {
+			r.fail(run, string(stop))
+			return
+		}
 		if !r.requeueUnchecked(run, err, text) {
 			r.fail(run, "cannot reach the task session: "+err.Error())
 		}
@@ -1135,8 +1146,8 @@ func (r *Runner) Advance(task string, list []Terminal, listed bool) (string, err
 		}
 		_ = r.Store.PutRun(run)
 	}()
-	if Active(run.State) {
-		r.syncActiveTranscripts(run) // before overBudget here and the day and week caps read costs later in the pass
+	if run.State == Merging { // no budget stop here, still refresh for day and week caps
+		r.syncActiveTranscripts(run)
 	}
 	if Active(run.State) && run.State != Merging && r.overBudget(run) {
 		return run.State, nil
