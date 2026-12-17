@@ -326,6 +326,8 @@ func TestInlineInterpVersionedNames(t *testing.T) {
 		`rubocop --version`, // starts like ruby
 		`nodemon --version`, // starts like node
 		`python3.11 -c 'print("git status")'`,
+		`echo 'git push' | pypy3 -c 'import sys; print(len(sys.stdin.read()))'`, // stdin is data, not the program
+		`echo 'system("git push")' | jruby -e 'puts STDIN.read.size'`,
 	}
 	for _, role := range []string{"qa", "reviewer", "pm", "staff-engineer", "scout", "evaluator"} {
 		for _, cmd := range refused {
