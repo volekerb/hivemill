@@ -2155,24 +2155,52 @@ func rawDownloadWords(text, name string) [][]string {
 type downloadScan struct {
 	text string
 	cmds [][]string
-	// the verdict of persistDownload's pass over cmds, kept for the variables and directory it was reached with
-	rawKey  string
-	rawErr  error
-	rawDone bool
+	// the verdicts of persistDownload's pass over cmds, one for each state of what the words read (downloadStateKey)
+	refs    []string // the variable names the words of cmds name
+	tilde   bool     // a word of cmds has a tilde
+	refsSet bool
+	raw     map[string]error
 }
 
-// downloadStateKey names what downloadTargets reads from the analyzer: the variables and the config directory.
-func (a *Analyzer) downloadStateKey() string {
-	keys := make([]string, 0, len(a.vars))
-	for k := range a.vars {
-		keys = append(keys, k)
+// downloadStateKey names what downloadTargets reads from the analyzer for the words of scan: the variables they name and,
+// where a tilde can expand to it, the config directory.
+func (a *Analyzer) downloadStateKey(scan *downloadScan) string {
+	if !scan.refsSet {
+		seen := map[string]bool{}
+		for _, words := range scan.cmds {
+			for _, w := range words {
+				scan.tilde = scan.tilde || strings.Contains(w, "~")
+				for i := 0; i < len(w); i++ { // the names substVars reads
+					if w[i] != '$' {
+						continue
+					}
+					j := i + 1
+					if j < len(w) && w[j] == '{' {
+						j++
+					}
+					k := j
+					for k < len(w) && wordAt(w, k) {
+						k += runeLen(w, k)
+					}
+					if n := w[j:k]; n != "" && !seen[n] {
+						seen[n] = true
+						scan.refs = append(scan.refs, n)
+					}
+				}
+			}
+		}
+		sort.Strings(scan.refs)
+		scan.refsSet = true
 	}
-	sort.Strings(keys)
 	var b strings.Builder
-	b.WriteString(strconv.FormatBool(a.ccwdKnown))
-	b.WriteString("\x00" + a.ccwd)
-	for _, k := range keys {
-		b.WriteString("\x00" + k + "=" + a.vars[k])
+	tilde := scan.tilde
+	for _, n := range scan.refs {
+		v, ok := a.vars[n]
+		tilde = tilde || strings.Contains(v, "~")
+		b.WriteString(n + "=" + strconv.FormatBool(ok) + ":" + strconv.Quote(v) + "\x00")
+	}
+	if tilde {
+		b.WriteString(strconv.FormatBool(a.ccwdKnown) + ":" + a.ccwd)
 	}
 	return b.String()
 }
@@ -2183,10 +2211,10 @@ func (a *Analyzer) substDownloadsBlock(name string) error {
 	if len(cmds) == 0 {
 		return nil
 	}
-	key := a.downloadStateKey()
 	scan := a.downloadScans[name]
-	if scan.rawDone && scan.rawKey == key {
-		return scan.rawErr
+	key := a.downloadStateKey(&scan)
+	if err, ok := scan.raw[key]; ok {
+		return err
 	}
 	var err error
 	for _, words := range cmds {
@@ -2202,7 +2230,10 @@ func (a *Analyzer) substDownloadsBlock(name string) error {
 			break
 		}
 	}
-	scan.rawKey, scan.rawErr, scan.rawDone = key, err, true
+	if scan.raw == nil {
+		scan.raw = map[string]error{}
+	}
+	scan.raw[key] = err
 	a.downloadScans[name] = scan
 	a.downloadRawCount++
 	return err

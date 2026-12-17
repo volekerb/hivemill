@@ -5,6 +5,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -884,6 +885,16 @@ func TestDownloadExpansionBounded(t *testing.T) {
 		run(curls, 1, false)
 		if got := a.downloadRawCount - before; got != 1 {
 			t.Errorf("names of one text judged %d times, want 1", got)
+		}
+		// also when a variable the commands do not name changes between them
+		var b strings.Builder
+		for i := 0; i < 100; i++ {
+			b.WriteString("curl -o /tmp/a-$(date +%F) https://h/a\nV" + strconv.Itoa(i) + "=1\n")
+		}
+		before = a.downloadRawCount
+		run(b.String(), 1, false)
+		if got := a.downloadRawCount - before; got != 1 {
+			t.Errorf("names of one text with assignments judged %d times, want 1", got)
 		}
 	})
 
