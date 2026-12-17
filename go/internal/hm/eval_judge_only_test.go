@@ -111,10 +111,16 @@ func TestEvalJudgeOnlyConflict(t *testing.T) {
 	f.checks = `[{"__typename":"CheckRun","name":"unit","status":"COMPLETED","conclusion":"FAILURE"}]`
 	f.r.gated(f.run)
 	f.judged(t, "CONFLICTING with main")
-	f.judged(t, "CI: red, failed checks: unit")
+	f.judged(t, "failed checks: unit")
 	if len(f.run.History) == 0 || !strings.Contains(f.run.History[len(f.run.History)-1], "conflicts with main") {
 		t.Errorf("history %q", f.run.History)
 	}
+	// ci_gate none: gate_cmd still runs on a conflicting head and its green result reaches the packet
+	c := newJudgeOnlyFake(t, "none", true)
+	c.mergeable = "CONFLICTING"
+	c.r.gated(c.run)
+	c.judged(t, "CONFLICTING with main")
+	c.judged(t, "CI: green")
 	// a full eval run with a conflict still goes back to its session
 	g := newJudgeOnlyFake(t, "pr", true)
 	g.run.EvalMode, g.mergeable = EvalFull, "CONFLICTING"
@@ -136,7 +142,7 @@ func TestEvalJudgeOnlyConflict(t *testing.T) {
 	w.mergeable = "CONFLICTING"
 	w.checks = `[{"__typename":"CheckRun","name":"unit","status":"IN_PROGRESS","conclusion":""}]`
 	w.r.gated(w.run)
-	if w.run.State != Gated || len(w.run.Judges) != 0 || len(w.sent) != 0 || w.run.MergeHold == "" {
+	if w.run.State != Gated || len(w.run.Judges) != 0 || len(w.sent) != 0 {
 		t.Fatalf("running checks: state %s, hold %q, judges %v, prompts %q", w.run.State, w.run.MergeHold, w.run.Judges, w.sent)
 	}
 	// past ci_timeout_s the judge reads the conflict with CI as it stands

@@ -1220,26 +1220,7 @@ func (r *Runner) gated(run *Run) {
 	case run.LocalCI.blocked(pr.HeadRefOid) && r.ciNone(run.Project): // before the conflict resume: no session is sent back to this head
 		run.Head = pr.HeadRefOid
 		r.holdGateTimeout(run)
-	case pr.Mergeable == "CONFLICTING" && judgeOnly(run): // no session to resolve it: the judge reads the conflict
-		if r.evalHeadMoved(run, pr.HeadRefOid) {
-			return
-		}
-		run.Head = pr.HeadRefOid
-		r.ciPolled(run, now)
-		if run.CI.Conflict == 0 {
-			run.CI.Conflict = now.Unix()
-		}
-		ci, wait, endless := r.conflictCI(run, pr.HeadRefOid, pr.Checks, now)
-		switch limit := int64(cfgInt(r.Store, "ci_timeout_s")); {
-		case wait && (endless || now.Unix()-run.CI.Conflict < limit):
-			run.MergeHold = "the PR conflicts with " + run.Base + "; the judge holds until CI on the head reports (now: " + ci + ")"
-			r.ciOverdue(run, now)
-		case wait: // a conflicting head may never finish CI: past ci_timeout_s the judge reads it as it stands
-			r.evalJudgeConflict(run, fmt.Sprintf("%s after %d s (ci_timeout_s)", ci, limit))
-		default:
-			r.evalJudgeConflict(run, ci)
-		}
-	case pr.Mergeable == "CONFLICTING":
+	case pr.Mergeable == "CONFLICTING" && !judgeOnly(run): // a judge-only eval has no session: CI is read below
 		run.History = append(run.History, fmt.Sprintf("round %d: the PR conflicts with %s", run.Round, run.Base))
 		r.resume(run, fmt.Sprintf("Your PR conflicts with %s. Run `git fetch origin && git merge origin/%s`, resolve, re-run the "+
 			"affected tests, %s.", run.Base, run.Base, pushAndStop))
@@ -1249,6 +1230,13 @@ func (r *Runner) gated(run *Run) {
 		}
 		run.Head, run.MergeHold = pr.HeadRefOid, ""
 		r.ciPolled(run, now)
+		conflict := pr.Mergeable == "CONFLICTING" // only a judge-only eval gets here with a conflict
+		switch {
+		case !conflict:
+			run.CI.Conflict = 0
+		case run.CI.Conflict == 0:
+			run.CI.Conflict = now.Unix()
+		}
 		if r.regateMovedHead(run, pr.HeadRefOid, now) {
 			return
 		}
@@ -1301,7 +1289,7 @@ func (r *Runner) gated(run *Run) {
 				return
 			}
 			if judgeOnly(run) { // no session to send back: the judge reads the red CI
-				r.evalJudgeRedCI(run, none, failed, rows)
+				r.evalJudgeRedCI(run, none, failed, rows, conflict)
 				return
 			}
 			if run.Machine != "" && machineDown(r.Tools, run.Machine) {
@@ -1316,7 +1304,18 @@ func (r *Runner) gated(run *Run) {
 			}
 		case "green":
 			run.CINote = "" // a red or conflict note from a held judge start no longer holds
+			if conflict {
+				r.evalJudgeConflict(run, "green")
+				return
+			}
 			r.startJudge(run)
+		case "pending":
+			// a conflicting head may never get its PR checks: past ci_timeout_s the judge reads it as it stands
+			if limit := int64(cfgInt(r.Store, "ci_timeout_s")); conflict && !none && now.Unix()-run.CI.Conflict >= limit {
+				r.evalJudgeConflict(run, fmt.Sprintf("pending after %d s (ci_timeout_s)", limit))
+				return
+			}
+			fallthrough
 		default:
 			// in a pass, running Actions checks over budget are re-run (trackFlow); the rest alert the owner, and so does
 			// a wait of twice the budget, which a series of short jobs can reach without one job running over it

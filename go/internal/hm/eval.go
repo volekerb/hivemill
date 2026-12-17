@@ -191,7 +191,7 @@ func (r *Runner) EvalGate(run *Run) *GateRecord {
 func judgeOnly(run *Run) bool { return run.Eval && run.EvalMode == EvalJudgeOnly }
 
 // evalJudgeRedCI starts the judge of a judge-only eval run on a red CI result, with that result in its packet.
-func (r *Runner) evalJudgeRedCI(run *Run, none bool, failed []string, rows []map[string]any) {
+func (r *Runner) evalJudgeRedCI(run *Run, none bool, failed []string, rows []map[string]any, conflict bool) {
 	names := failed
 	if !none {
 		names = make([]string, len(rows))
@@ -204,17 +204,23 @@ func (r *Runner) evalJudgeRedCI(run *Run, none bool, failed []string, rows []map
 	if c := run.LocalCI; none && c != nil {
 		note = fmt.Sprintf("RED: no PR checks (ci_gate none); the project gate_cmd exited %d on head %.12s (%s)", c.RC, c.Head, list)
 	}
+	if conflict {
+		note += fmt.Sprintf("; the PR is also CONFLICTING with %s, so it cannot merge as it stands", run.Base)
+	}
 	if run.CINote != note { // a judge start retried next pass records the red result once
 		run.CIRounds++
 		_ = r.Log.Emit("ci.red", run, Event{Data: map[string]any{"failed": names, "ci_round": run.CIRounds, "eval": EvalJudgeOnly}})
 		run.History = append(run.History, fmt.Sprintf("round %d: CI red (%s)", run.Round, list))
+		if conflict {
+			run.History = append(run.History, fmt.Sprintf("round %d: the PR conflicts with %s", run.Round, run.Base))
+		}
 		run.CINote = note
 	}
 	r.evalJudge(run)
 }
 
 // evalJudgeConflict starts the judge of a judge-only eval run whose PR conflicts with its base, with the conflict and
-// the CI state of the head (ci, from conflictCI) in its packet.
+// the finished (or timed-out) CI state of the head in its packet.
 func (r *Runner) evalJudgeConflict(run *Run, ci string) {
 	note := fmt.Sprintf("the PR is CONFLICTING with %s on head %.12s, so it cannot merge as it stands; CI: %s", run.Base, run.Head, ci)
 	if run.CINote != note {
@@ -222,38 +228,6 @@ func (r *Runner) evalJudgeConflict(run *Run, ci string) {
 		run.CINote = note
 	}
 	r.evalJudge(run)
-}
-
-// conflictCI says what CI reports on head without starting anything: a conflicting head may never get a CI run. wait
-// is true while CI on head still runs, is not settled or cannot be read, so the judge reads the result; endless is
-// true for a live local gate_cmd job, which always ends, so its queue time does not count against ci_timeout_s.
-func (r *Runner) conflictCI(run *Run, head string, checks []map[string]any, now time.Time) (ci string, wait, endless bool) {
-	none, err := r.ciMode(run.Project)
-	switch {
-	case err != nil:
-		return "not read: " + firstLine(err.Error()), true, false
-	case none && (run.LocalCI == nil || run.LocalCI.Head != head) && r.localJobOf(run.Task, head) != nil:
-		return "gate_cmd still running on this head (ci_gate none)", true, true
-	case none && (run.LocalCI == nil || run.LocalCI.Head != head):
-		return "not run on this head (ci_gate none)", false, false
-	case none:
-		verdict, failed := run.LocalCI.verdict(head)
-		return strings.TrimSpace(verdict + " (ci_gate none) " + strings.Join(failed, ", ")), false, false
-	case len(checks) == 0:
-		return "no PR checks ran on this head", false, false
-	}
-	verdict, rows := ciRows(checks)
-	switch {
-	case verdict == "red":
-		names := make([]string, len(rows))
-		for i, c := range rows {
-			names[i] = checkName(c)
-		}
-		return "red, failed checks: " + strings.Join(names, ", "), false, false
-	case verdict == "green" && !r.ciSettled(run, checks, now): // required checks missing, or green too briefly
-		return "pending (green so far, not settled)", true, false
-	}
-	return verdict, verdict == "pending", false
 }
 
 // evalHeadMoved fails a judge-only eval run whose PR head is not the head its eval gate passed: the gate record and
