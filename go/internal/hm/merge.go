@@ -1888,25 +1888,68 @@ func (r *Runner) mergeNow(run *Run, sha string, t3 bool) {
 	if l != nil {
 		defer l.Close()
 	}
-	// the last look, with nothing but the merge after it: an answer can land while this pass ran
-	if r.stopOverruled(run, sha, nil) {
+	// the last look and the merge call exclude recording an answer of this task (closeAskAt): an answer recorded first
+	// is seen by the look, one that comes during the call waits for its end. No lock, no merge in this pass.
+	al, err := r.lockErr(answerLockName(run.Task), false)
+	if err != nil {
 		run.Car, run.Rode = nil, false
+		run.MergeHold = answerBusyHold + firstLine(err.Error())
+		if !errors.Is(err, errLockBusy) { // not an answer: say what is wrong with the lock file
+			run.MergeHold = "the answer lock of the task cannot be taken, no merge until it can: " + firstLine(err.Error())
+		}
 		return
 	}
-	run.Unattended = t3 // kept when only a later pass confirms the merge
+	defer al.Close()
+	setMergeNote(al, mergeNoteLooking, sha) // a waiting answer sees the merge side, also in a slow last look
+	// the last look, with nothing but the merge after it
+	if r.stopOverruled(run, sha, nil) {
+		run.Car, run.Rode = nil, false
+		setMergeNote(al, mergeNoteOpen, sha)
+		return
+	}
+	setMergeNote(al, mergeNoteCalling, sha) // left behind by a crash: the answer says the PR may have been merged
+	run.Unattended = t3                     // kept when only a later pass confirms the merge
 	rc, _, errs := r.Tools.GH("", "pr", "merge", run.PRURL, "--squash", "--delete-branch", "--match-head-commit", sha)
 	pr, err := PRView(r.Tools, run.PRURL)
 	switch {
 	case err == nil && pr.State == "MERGED": // gh can also fail after the merge, on the branch delete
+		setMergeNote(al, mergeNoteMerged, sha)
+		al.Close() // the merge call is over: a waiting answer need not wait out the bookkeeping too
 		r.finish(run, pr)
 	case rc != 0:
+		setMergeNote(al, mergeNoteCalled, sha) // the PR could not be read: the outcome is unknown
 		if err == nil {
+			setMergeNote(al, mergeNoteOpen, sha)
 			run.Unattended = false // not merged: a later merge by hand is not the runner's
 			run.Car, run.Rode = nil, false
 		}
 		run.MergeHold = "gh pr merge failed: " + firstLine(errs)
 	default:
+		setMergeNote(al, mergeNoteCalled, sha)
 		run.MergeHold = "merge not confirmed yet"
+	}
+}
+
+// answerBusyHold is the hold of a merge skipped because the answer lock of the task could not be taken.
+const answerBusyHold = "an answer to the task is being recorded, merge in the next pass: "
+
+// answerLockName is the lock file that recording an answer of task and the last look plus merge call of task share.
+func answerLockName(task string) string { return "answer-" + task }
+
+// The merge note is the first word of the answer lock file: what the last merge call of the task did.
+const (
+	mergeNoteLooking = "looking" // the last look runs
+	mergeNoteCalling = "calling" // a merge call runs; left behind only by a crash, so its end is unknown
+	mergeNoteCalled  = "called"  // the merge call ended and its outcome is unknown (a PR that could not be read)
+	mergeNoteMerged  = "merged"
+	mergeNoteOpen    = "open"     // no merge, or the PR stayed open
+	mergeNoteAnswer  = "answered" // an answer held the lock since the last merge call: its note is spent
+)
+
+func setMergeNote(l *runnerLock, note, sha string) {
+	if l.Truncate(0) == nil {
+		_, _ = l.WriteAt([]byte(note+" "+sha+"\n"), 0)
+		_ = l.Sync()
 	}
 }
 
