@@ -889,6 +889,10 @@ func (a *Analyzer) cmd(words []string, depth int, piped, inLoose bool, hstrs, en
 			}
 			ch := a.activeStdin(stdin, piped, hstrs)
 			if a.stdinProgram(name, rest) {
+				if ch.proc { // T-2493: a process substitution on stdin (own or enclosing group) cannot be attached to the scan
+					return blockf("`" + name + "` reading its program from a process substitution on stdin cannot be inspected; " +
+						"write the code to a file and run that")
+				}
 				var scan []string
 				scan = append(scan, ch.hs...)
 				if ch.piped && ch.pipe != "" {
