@@ -1,7 +1,10 @@
 package hm
 
 import (
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -219,7 +222,11 @@ func (r *Runner) closeAskHeld(id int64, answered bool, text, by, via, seen strin
 		}
 	}
 	if held == nil && before != nil { // no answer lands between the last look and the merge call (mergeNow)
-		held = r.answerLock(before.Task)
+		wait := r.answerWait()
+		if via == "console" && wait > consoleAnswerWait {
+			wait = consoleAnswerWait
+		}
+		held = r.answerLock(before.Task, wait)
 	}
 	err = s.CloseAskAt(id, status, strings.TrimSpace(text), by, seen)
 	held.release() // the merge call may go on: the answer is recorded
@@ -264,15 +271,22 @@ func (r *Runner) closeAskHeld(id int64, answered bool, text, by, via, seen strin
 // answerHold is the answer lock of a task taken for one answer.
 type answerHold struct {
 	task   string
-	l      *runnerLock // nil: not taken (no task, no lock file, or the wait ran out); the answer is recorded anyway
-	note   string      // the merge note found under the lock, mergeNoteCalling when the wait ran out
-	waited bool        // a merge call of the task held the lock when the answer came
+	l      *runnerLock // nil: not taken (no task, an unusable lock file, or the wait ran out); the answer is recorded anyway
+	prev   []byte      // the merge note found under the lock, written back on release for the answers still waiting
+	note   string      // its first word, mergeNoteCalling when the wait ran out
+	waited bool        // a merge call of the task held the lock while the answer waited
 }
 
+// release writes the merge note back and lets the merge call, or the next answer, go on. A second call does nothing.
 func (h *answerHold) release() {
-	if h != nil && h.l != nil {
-		h.l.Close()
+	if h == nil || h.l == nil {
+		return
 	}
+	if h.l.Truncate(0) == nil {
+		_, _ = h.l.WriteAt(h.prev, 0)
+	}
+	h.l.Close()
+	h.l = nil
 }
 
 // holdAnswer takes the answer lock for an answer to question id (nil when it has no task). A failed lookup refuses
@@ -286,44 +300,64 @@ func (r *Runner) holdAnswer(id int64) (*answerHold, error) {
 	if err != nil || a == nil {
 		return nil, err
 	}
-	return r.answerLock(a.Task), nil
+	return r.answerLock(a.Task, r.answerWait()), nil
 }
 
-// answerLock takes the answer lock of task, waiting at most AnswerWait for a merge call of the task to end. The answer
-// is never lost: when the wait runs out (a merge call that hangs, a lock file that cannot be opened), it is recorded
-// without the lock and reported as maybe merged. Under the lock it reads the merge note and replaces it with
-// mergeNoteAnswer, so a note an older merge call left is reported by no later answer.
-func (r *Runner) answerLock(task string) *answerHold {
+// consoleAnswerWait bounds the wait of an answer from the obs console, which holds a page request open meanwhile.
+const consoleAnswerWait = 15 * time.Second
+
+func (r *Runner) answerWait() time.Duration {
+	if r.AnswerWait > 0 {
+		return r.AnswerWait
+	}
+	return 2 * time.Minute
+}
+
+// answerLock takes the answer lock of task, waiting at most wait for a merge call of the task to end. The answer is
+// never lost: when the wait runs out (a merge call that hangs), it is recorded without the lock and reported as maybe
+// merged. A lock file that cannot be opened or locked is not waited for: mergeNow cannot take it either, so no merge
+// call runs. While the answer holds the lock its note says mergeNoteAnswer, so an answer that waits behind it does not
+// count it as a merge call; release writes the merge call's note back for the answers still waiting on that call.
+func (r *Runner) answerLock(task string, wait time.Duration) *answerHold {
 	if task == "" {
 		return nil
 	}
-	wait := r.AnswerWait
-	if wait <= 0 {
-		wait = 2 * time.Minute
-	}
 	h := &answerHold{task: task}
+	file := filepath.Join(r.Env.StateDir(), "locks", answerLockName(task)+".lock")
 	end := time.Now().Add(wait)
 	for {
 		l, err := r.lockErr(answerLockName(task), false)
 		if err == nil {
-			b := make([]byte, 64)
+			b := make([]byte, 128)
 			n, _ := l.ReadAt(b, 0)
-			h.l, h.note = l, strings.SplitN(string(b[:n]), " ", 2)[0]
+			h.l, h.prev = l, b[:n]
+			h.note = mergeNoteWord(h.prev)
 			setMergeNote(l, mergeNoteAnswer, "-")
 			return h
 		}
-		h.waited = true // a holder, or a lock this process cannot take: a merge call may run
+		if !errors.Is(err, errLockBusy) {
+			r.printf("%s: the answer lock cannot be taken (%v); no merge call can run without it, the answer is recorded\n", task, err)
+			return h
+		}
+		if b, rerr := os.ReadFile(file); rerr == nil && mergeNoteWord(b) == mergeNoteCalling {
+			h.waited = true // the holder is a merge call: answers say mergeNoteAnswer while they hold the lock
+		}
 		if !time.Now().Before(end) {
-			h.note = mergeNoteCalling
+			h.waited, h.note = true, mergeNoteCalling
 			return h
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
 }
 
-// reportMerge says in one line that the PR of the task was merged, or may have been, by the merge call that the answer
-// waited for, before an answer that does not approve was recorded. It says nothing when it did not wait, or when the
-// holder it waited for was another answer (whose note is mergeNoteAnswer).
+// mergeNoteWord is the first word of a merge note.
+func mergeNoteWord(b []byte) string {
+	return strings.SplitN(strings.TrimSpace(string(b)), " ", 2)[0]
+}
+
+// reportMerge says in one line, and to the owner, that the PR of the task was merged, or may have been, by the merge
+// call that the answer waited for, before an answer that does not approve was recorded. It says nothing when the
+// answer waited for no merge call.
 func (r *Runner) reportMerge(h *answerHold) {
 	if h == nil || !h.waited {
 		return
@@ -341,7 +375,9 @@ func (r *Runner) reportMerge(h *answerHold) {
 	if run, err := r.Store.Run(h.task); err == nil && run != nil && run.PRURL != "" {
 		pr = " " + run.PRURL
 	}
-	r.printf("%s: the PR%s %s before this answer was recorded; the answer does not undo a merge\n", h.task, pr, how)
+	line := fmt.Sprintf("%s: the PR%s %s before this answer was recorded; the answer does not undo a merge", h.task, pr, how)
+	r.printf("%s\n", line)
+	r.ownerAlert("hivemill-answer-after-merge", line) // a console answer has no terminal to print to
 	_ = r.Log.Emit("ask.after_merge", nil, Event{Data: map[string]any{"task": h.task, "pr": strings.TrimSpace(pr), "merge": how}})
 }
 

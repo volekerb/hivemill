@@ -1894,6 +1894,9 @@ func (r *Runner) mergeNow(run *Run, sha string, t3 bool) {
 	if err != nil {
 		run.Car, run.Rode = nil, false
 		run.MergeHold = answerBusyHold + firstLine(err.Error())
+		if !errors.Is(err, errLockBusy) { // not an answer: say what is wrong with the lock file
+			run.MergeHold = "the answer lock of the task cannot be taken, no merge until it can: " + firstLine(err.Error())
+		}
 		return
 	}
 	defer al.Close()

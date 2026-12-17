@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -231,7 +232,7 @@ func TestMergeAnswerLockLimits(t *testing.T) {
 		t.Parallel()
 		c := judgeHold(t, "owner")
 		holdAnswerLock(t, c.r, c.run.Task, mergeNoteCalling).Close() // a crash left the note
-		first := c.r.answerLock(c.run.Task)                          // another answer records
+		first := c.r.answerLock(c.run.Task, time.Minute)             // another answer records
 		if first == nil || first.l == nil {
 			t.Fatal("the first answer did not take the lock")
 		}
@@ -247,6 +248,33 @@ func TestMergeAnswerLockLimits(t *testing.T) {
 		}
 		if !answered(t, c.s, id) || out.Len() != 0 {
 			t.Fatalf("answered %v, output %q", answered(t, c.s, id), out.String())
+		}
+	})
+
+	t.Run("every answer that waited for the merge call reports it", func(t *testing.T) {
+		t.Parallel()
+		c := judgeHold(t, "owner")
+		call := holdAnswerLock(t, c.r, c.run.Task, mergeNoteCalling) // the merge call
+		out := &lockedBuffer{}
+		c.r.Out = out
+		ids := []int64{c.openOther(t, c.run.Task), c.openOther(t, c.run.Task)}
+		if ids[0] == ids[1] {
+			t.Fatal("one question, want two")
+		}
+		answerErr := make(chan error, len(ids))
+		for _, id := range ids {
+			go func() { answerErr <- c.r.closeAsk(id, true, lockNo, "owner", "") }()
+		}
+		time.Sleep(200 * time.Millisecond)
+		setMergeNote(call, mergeNoteMerged, "abc")
+		call.Close()
+		for range ids {
+			if err := <-answerErr; err != nil {
+				t.Fatal(err)
+			}
+		}
+		if n := strings.Count(out.String(), "was merged before this answer was recorded"); n != len(ids) {
+			t.Fatalf("%d of %d answers reported the merge: %q", n, len(ids), out.String())
 		}
 	})
 
@@ -306,4 +334,22 @@ func TestMergeAnswerLockHelperProcess(t *testing.T) {
 	setMergeNote(&runnerLock{File: f}, mergeNoteCalling, "abc")
 	os.Stdout.WriteString("locked\n")
 	time.Sleep(time.Minute)
+}
+
+// lockedBuffer is an output that answers in several goroutines may share.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (w *lockedBuffer) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.b.Write(p)
+}
+
+func (w *lockedBuffer) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.b.String()
 }
