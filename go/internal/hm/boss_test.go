@@ -70,7 +70,7 @@ func TestBossSessionPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"FACTORY_AGENT=boss", "FACTORY_ROLE=boss", "--model claude-opus-5-5", "--effort medium", "--resume old-sid",
+	for _, want := range []string{"FACTORY_AGENT=boss", "FACTORY_ROLE=boss", "--model claude-opus-5-6", "--effort medium", "--resume old-sid",
 		filepath.Join(r.Env.StateDir(), "settings", "boss.json")} {
 		if !strings.Contains(string(script), want) {
 			t.Errorf("spawn script lacks %q", want)

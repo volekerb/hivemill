@@ -33,7 +33,7 @@ func TestObsModelsCatalogUsesAgentSettingsAndSpendPrices(t *testing.T) {
 	if len(custom.Roles) != 1 || custom.Roles[0].Name != "Planner" || custom.Roles[0].Href != "/settings/agents#agent-planner" || len(custom.Rates) != 0 {
 		t.Fatal("custom model lost its role or invented a price", custom)
 	}
-	sonnet := modelNamed(t, v, "claude-sonnet-5-5")
+	sonnet := modelNamed(t, v, "claude-sonnet-5-6")
 	roles := map[string]bool{}
 	for _, role := range sonnet.Roles {
 		roles[role.Name] = true

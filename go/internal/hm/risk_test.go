@@ -37,7 +37,7 @@ func TestRiskIgnoresTaskTextAndRoutesDocsToSonnet(t *testing.T) {
 	if risky, why = Risk(r.Env.Home, task, []string{"docs/auth.md"}); risky {
 		t.Fatalf("a docs-only diff: %s", why)
 	}
-	if m, _, _ := r.ModelFor(risky); m != "claude-sonnet-5-5" {
+	if m, _, _ := r.ModelFor(risky); m != "claude-sonnet-5-6" {
 		t.Errorf("model %s, want Sonnet", m)
 	}
 	// with no declared scope at all, the prose still decides nothing
@@ -70,7 +70,7 @@ func TestRiskRoutesSensitiveFilesToOpus(t *testing.T) {
 			t.Errorf("%s: not risky", c.name)
 			continue
 		}
-		if m, _, _ := r.ModelFor(risky); m != "claude-opus-5-5" {
+		if m, _, _ := r.ModelFor(risky); m != "claude-opus-5-6" {
 			t.Errorf("%s (%s): model %s, want Opus", c.name, why, m)
 		}
 	}
@@ -107,14 +107,14 @@ func TestRiskModelByPathNotTier(t *testing.T) {
 	}
 	t3 := &Task{Tier: "T3", Spec: "FILES: web/app.go, docs/x.md."}
 	risky, why := r.CoderRisk(t3, nil)
-	if risky || why != "tier T3: judge only" || model(risky) != "claude-sonnet-5-5" {
+	if risky || why != "tier T3: judge only" || model(risky) != "claude-sonnet-5-6" {
 		t.Errorf("T3 without a sensitive path, coder: %v %q %s, want the model", risky, why, model(risky))
 	}
 	if got := riskNote(risky, why); got != ", tier T3: judge only" {
 		t.Errorf("run line note %q", got)
 	}
 	risky, why = r.JudgeRisk(t3, []string{"web/app.go"}, "")
-	if !risky || why != "tier T3" || model(risky) != "claude-opus-5-5" {
+	if !risky || why != "tier T3" || model(risky) != "claude-opus-5-6" {
 		t.Errorf("T3 without a sensitive path, judge: %v %q, want risk_model", risky, why)
 	}
 	// the gate's tier of the diff counts for the judge too, when the task itself carries no tier
@@ -127,7 +127,7 @@ func TestRiskModelByPathNotTier(t *testing.T) {
 	for _, tier := range []string{"T1", "T3"} {
 		task := &Task{Tier: tier, Spec: "FILES: roles/hooks/worker-guard, docs/x.md."}
 		risky, why := r.CoderRisk(task, nil)
-		if !risky || why != "sensitive path scope roles/hooks/worker-guard" || model(risky) != "claude-opus-5-5" {
+		if !risky || why != "sensitive path scope roles/hooks/worker-guard" || model(risky) != "claude-opus-5-6" {
 			t.Errorf("%s with a sensitive path, coder: %v %q", tier, risky, why)
 		}
 		if got := riskNote(risky, why); got != ", risk: sensitive path scope roles/hooks/worker-guard" {
@@ -152,7 +152,7 @@ func TestRiskModelByPathNotTier(t *testing.T) {
 	if err := r.Store.SetCfg("risk_model_tier", "all"); err != nil {
 		t.Fatal(err)
 	}
-	if risky, why := r.CoderRisk(t3, nil); !risky || why != "tier T3 (risk_model_tier all)" || model(risky) != "claude-opus-5-5" {
+	if risky, why := r.CoderRisk(t3, nil); !risky || why != "tier T3 (risk_model_tier all)" || model(risky) != "claude-opus-5-6" {
 		t.Errorf("risk_model_tier all, T3 coder: %v %q", risky, why)
 	}
 	if risky, _ := r.JudgeRisk(t3, nil, ""); !risky {
