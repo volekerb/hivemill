@@ -3,6 +3,7 @@ package guard
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -958,16 +959,15 @@ func (a *Analyzer) cfgInScratch(word string) bool {
 }
 
 // gitRunners is a port of Analyzer.git_runners (T-0908): a coder's git may run a command through submodule foreach,
-// rebase -x/--exec, bisect run and difftool -x/--extcmd. The inner command is checked as bash -c <inner> would be;
-// a missing, dynamic or unparseable inner command is refused. Coder only.
+// rebase -x/--exec, bisect run, difftool -x/--extcmd and the filter-branch filter strings (T-1138). The inner command
+// is checked as bash -c <inner> would be; a missing, dynamic or unparseable inner command is refused. Coder only.
 func (a *Analyzer) gitRunners(rest []string, depth int) error {
 	if a.Role != "coder" {
 		return nil
 	}
 	i := 0
 	for i < len(rest) && strings.HasPrefix(rest[i], "-") {
-		if rest[i] == "-C" || rest[i] == "-c" || rest[i] == "--git-dir" || rest[i] == "--work-tree" ||
-			rest[i] == "--namespace" || rest[i] == "--exec-path" {
+		if in(GitValueOpts, rest[i]) || rest[i] == "--attr-source" {
 			i += 2
 		} else {
 			i++
@@ -1008,11 +1008,187 @@ func (a *Analyzer) gitRunners(rest []string, depth int) error {
 		}
 		return a.gitInner("git "+sub+" "+word, inner, depth, sub == "bisect")
 	case "rebase":
-		return a.gitExecOpts(sub, args, 'x', "--exec", "XsCS", depth)
+		return a.gitExecOpts(sub, args, 'x', "--exec", "XsCS", "", "", []string{"--onto", "--strategy", "--strategy-option",
+			"--whitespace", "--empty", "--trailer"}, depth)
 	case "difftool":
-		return a.gitExecOpts(sub, args, 'x', "--extcmd", "tOSG", depth)
+		// T-1143: difftool reads a value only for its own -t and -x. Any other short option goes to git diff whole,
+		// and the word after it is read again by difftool, so -O, -S and -G end their group without taking it.
+		return a.gitExecOpts(sub, args, 'x', "--extcmd", "t", "OSG", "dyg", []string{"--tool"}, depth)
+	case "filter-branch":
+		return a.gitFilterBranch(args, depth)
 	}
 	return nil
+}
+
+// filterBranchCmds are the filter-branch options whose value the script evaluates as shell code.
+var filterBranchCmds = set("--setup", "--env-filter", "--tree-filter", "--index-filter", "--parent-filter",
+	"--msg-filter", "--commit-filter", "--tag-name-filter")
+
+// filterBranchStdin lists the filters that the script feeds commit data on stdin, and --setup, which reads the
+// caller's stdin.
+var filterBranchStdin = set("--setup", "--msg-filter", "--commit-filter", "--parent-filter", "--tag-name-filter")
+
+// filterBranchState lists the commands that change the shell all later filters run in: an alias renames a command,
+// git-sh-setup's helpers eval a variable.
+var filterBranchState = set("alias", "unalias", "git_editor", "git_pager")
+
+// filterBranchShell checks the parsed commands of one filter for what would carry into the filters the script runs
+// after it in the same shell, and, in a filter that reads stdin, for an interpreter that would run that input.
+func filterBranchShell(name, val string) error {
+	refuse := func(what, why string) error {
+		return blockf("git filter-branch " + name + " " + pyRepr(val) + ": " + what + why)
+	}
+	lower := func(w string) bool { // the script keeps its own state in lower-case variables
+		n, _, _ := strings.Cut(w, "=")
+		n = strings.TrimSuffix(n, "+")
+		return n != "" && (n[0] == '_' || n[0] >= 'a' && n[0] <= 'z') && IsAssign(n+"=")
+	}
+	const setsVar = " sets a lower-case shell variable, which can replace a filter the script runs later; " +
+		"use an upper-case name"
+	for _, seg := range Segments(val) {
+		words := r2SegmentWords(RuneSlice(val, seg.Start, seg.End))
+		for len(words) > 0 && (IsAssign(words[0]) || in(Reserved, words[0]) && words[0] != "for" && words[0] != "select" ||
+			words[0] == "command" || words[0] == "builtin" || words[0] == "exec" || words[0] == "eval" || words[0] == "env") {
+			if IsAssign(words[0]) && lower(words[0]) {
+				return refuse(words[0], setsVar)
+			}
+			if n, _, _ := strings.Cut(words[0], "="); IsAssign(words[0]) && (n == "GIT_EDITOR" || n == "GIT_PAGER") {
+				return refuse(n, " is evaluated by the helpers in the script's shell; write the command out")
+			}
+			words = words[1:]
+		}
+		if len(words) == 0 {
+			continue
+		}
+		cmd, rest := words[0], words[1:]
+		var targets []string
+		switch {
+		case cmd == "for" || cmd == "select":
+			targets = rest[:min(1, len(rest))]
+		case cmd == "read":
+			for _, w := range rest {
+				if !strings.HasPrefix(w, "-") {
+					targets = append(targets, w)
+				}
+			}
+		case cmd == "getopts" && len(rest) > 1:
+			targets = rest[1:2]
+		case in(Declarers, cmd) || cmd == "unset":
+			targets = rest
+		}
+		for _, w := range targets {
+			if lower(w) {
+				return refuse(cmd+" "+w, setsVar)
+			}
+		}
+		if in(filterBranchState, cmd) {
+			return refuse(cmd, " in a filter changes the shell the later filters run in; write the command out")
+		}
+		if !in(filterBranchStdin, name) {
+			continue
+		}
+		base := filepath.Base(cmd)
+		if in(Shells, base) || pythonName(base) || inlineInterpFamily(base) != "" || interpOpts[base].code != nil ||
+			base == "xargs" || base == "parallel" || base == "busybox" || cmd == "." || cmd == "source" {
+			return refuse(cmd, " could run the data the filter reads on stdin; use a command that only edits text")
+		}
+		for _, w := range rest {
+			if w == "/dev/stdin" || w == "/dev/fd/0" || w == "/proc/self/fd/0" {
+				return refuse(cmd+" "+w, " could run the data the filter reads on stdin; use a command that only edits text")
+			}
+		}
+	}
+	return nil
+}
+
+// filterBranchOrder is the order in which git-filter-branch.sh runs its filters.
+var filterBranchOrder = []string{"--setup", "--env-filter", "--tree-filter", "--index-filter", "--parent-filter",
+	"--msg-filter", "--commit-filter", "--tag-name-filter"}
+
+// gitFilterBranch checks each filter-branch filter string as an inner command (T-1138). It follows the option loop
+// of git-filter-branch.sh: -f, --force, --prune-empty and --remap-to-ancestor take no value, every other option takes
+// the next word, and the first word that is not an option ends the options. A dynamic option word could become a
+// filter, so it is refused.
+func (a *Analyzer) gitFilterBranch(args []string, depth int) error {
+	filters := map[string]string{}
+	k := 0
+scan:
+	for k < len(args) {
+		tok := args[k]
+		k++
+		if IsDynamic(tok, true) || hasGlob(tok) {
+			return blockf("git filter-branch " + pyRepr(tok) + ": the option is dynamic and could be a filter that runs a command; write it literally")
+		}
+		if tok == "--" || !strings.HasPrefix(tok, "-") {
+			break scan
+		}
+		if tok == "-f" || tok == "--force" || tok == "--prune-empty" || tok == "--remap-to-ancestor" {
+			continue
+		}
+		name, val, hasEq := strings.Cut(tok, "=")
+		if !hasEq {
+			val = ""
+			if k < len(args) {
+				val = args[k]
+				k++
+			}
+		}
+		// The words arrive with their quotes removed, so a glob the shell expands cannot be told from a quoted one. A
+		// glob in a value could become other words or a file name that the script runs, so every glob is refused.
+		isCmd := in(filterBranchCmds, name)
+		if IsDynamic(val, true) || hasGlob(val) {
+			return blockf("git filter-branch " + name + " " + pyRepr(val) + ": the value is dynamic and could become a " +
+				"filter that runs a command; write it literally")
+		}
+		if !isCmd {
+			continue
+		}
+		if val == "" {
+			return a.gitInner("git filter-branch "+name, nil, depth, false)
+		}
+		if err := filterBranchShell(name, val); err != nil {
+			return err
+		}
+		if err := a.filterBranchInner(name, val, depth); err != nil {
+			return err
+		}
+		filters[name] = val
+	}
+	// The script evals the filters one after another in one shell, so a cd in one carries into the next filter and
+	// into the next commit: they are checked as one script in the order the script runs them, with the per-commit
+	// filters twice. They run in its temporary directory, not here, so relative paths are not resolved.
+	var loop []string
+	for _, name := range filterBranchOrder[1 : len(filterBranchOrder)-1] {
+		if v, ok := filters[name]; ok {
+			loop = append(loop, v)
+		}
+	}
+	var parts []string
+	if v, ok := filters["--setup"]; ok {
+		parts = append(parts, v)
+	}
+	parts = append(append(parts, loop...), loop...)
+	if v, ok := filters["--tag-name-filter"]; ok {
+		parts = append(parts, v)
+	}
+	if len(parts) == 0 {
+		return nil
+	}
+	return a.filterBranchInner("filter", strings.Join(parts, "\n"), depth)
+}
+
+// filterBranchInner checks one filter script as an inner command run in the script's temporary directory.
+func (a *Analyzer) filterBranchInner(name, script string, depth int) error {
+	// The filters run in the script's shell, not the caller's: nothing they set or cd into is kept here.
+	ccwd, known, unres, gcwd, gdyn := a.ccwd, a.ccwdKnown, a.cwdUnres, a.gcwd, a.gdyn
+	vars := make(map[string]string, len(a.vars))
+	for k, v := range a.vars {
+		vars[k] = v
+	}
+	a.ccwdKnown, a.cwdUnres = false, true
+	err := a.gitInner("git filter-branch "+name, []string{script}, depth, false)
+	a.ccwd, a.ccwdKnown, a.cwdUnres, a.gcwd, a.gdyn, a.vars = ccwd, known, unres, gcwd, gdyn, vars
+	return err
 }
 
 func (a *Analyzer) gitInner(what string, words []string, depth int, quote bool) error {
@@ -1043,21 +1219,40 @@ func (a *Analyzer) gitInner(what string, words []string, depth int, quote bool) 
 	return nil
 }
 
-func (a *Analyzer) gitExecOpts(sub string, args []string, short byte, long, valued string, depth int) error {
+// gitExecOpts finds the exec option of sub. valued lists the short options whose value ends their group or, at the
+// end of it, takes the next word; ends lists short options that end their group without taking a word. When known is
+// not empty, a short option outside known, valued and short makes git pass the rest of the group on unread, so an
+// exec letter after it takes no word: its value is checked, and the next word is still read as an option, and a
+// value letter after it takes no word either. longValued lists long options that take the next word as their value:
+// that word is read the same unread way, so a value like -t cannot make the scan skip a real exec option after it.
+func (a *Analyzer) gitExecOpts(sub string, args []string, short byte, long, valued, ends, known string, longValued []string,
+	depth int) error {
 	k := 0
+	valueNext := false
 	for k < len(args) {
 		tok := args[k]
 		k++
-		if tok == "--" {
+		isValue := valueNext
+		valueNext = false
+		if tok == "--" && !isValue {
 			return nil
 		}
 		if strings.HasPrefix(tok, "--") {
 			name, val, hasEq := strings.Cut(tok, "=")
+			if !hasEq && len(name) > 2 && !isValue {
+				for _, lv := range longValued {
+					if strings.HasPrefix(lv, name) {
+						valueNext = true
+					}
+				}
+			}
 			if len(name) > 2 && strings.HasPrefix(long, name) {
 				if !hasEq {
 					if k < len(args) {
 						val = args[k]
-						k++
+						if !isValue {
+							k++
+						}
 					} else {
 						val = ""
 					}
@@ -1073,6 +1268,7 @@ func (a *Analyzer) gitExecOpts(sub string, args []string, short byte, long, valu
 			continue
 		}
 		if strings.HasPrefix(tok, "-") && len(tok) > 1 {
+			unread := isValue
 			for n := 1; n < len(tok); n++ {
 				c := tok[n]
 				if c == short {
@@ -1080,7 +1276,9 @@ func (a *Analyzer) gitExecOpts(sub string, args []string, short byte, long, valu
 					if val == "" {
 						if k < len(args) {
 							val = args[k]
-							k++
+							if !unread {
+								k++
+							}
 						} else {
 							val = ""
 						}
@@ -1095,10 +1293,16 @@ func (a *Analyzer) gitExecOpts(sub string, args []string, short byte, long, valu
 					break
 				}
 				if strings.ContainsRune(valued, rune(c)) {
-					if n == len(tok)-1 && c != 'S' {
+					if n == len(tok)-1 && c != 'S' && !unread {
 						k++
 					}
 					break
+				}
+				if strings.ContainsRune(ends, rune(c)) {
+					break
+				}
+				if known != "" && !strings.ContainsRune(known, rune(c)) {
+					unread = true
 				}
 			}
 			continue
@@ -1147,6 +1351,9 @@ func (a *Analyzer) xargsGit(gargs []string) error {
 	sub := gargs[i]
 	if sub == "rebase" || sub == "difftool" {
 		return blockf("xargs git " + sub + ": stdin adds arguments, so the -x/--exec command cannot be inspected; run git " + sub + " directly")
+	}
+	if sub == "filter-branch" {
+		return blockf("xargs git filter-branch: stdin adds arguments, so a filter command cannot be inspected; run git filter-branch directly")
 	}
 	if sub == "submodule" || sub == "bisect" {
 		run := "foreach"
