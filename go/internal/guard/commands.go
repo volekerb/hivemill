@@ -857,7 +857,9 @@ func (a *Analyzer) cmd(words []string, depth int, piped, inLoose bool, hstrs, en
 	case in(Shells, name):
 		savedCwd, savedDyn, savedC, savedCK, savedU := a.gcwd, a.gdyn, a.ccwd, a.ccwdKnown, a.cwdUnres // a cd inside `sh -c` does not move the caller
 		a.shellAssigns = assigns
+		a.inherit = shellStdin(stdin) // T-2540: a shell in a group reads the group's stdin
 		err := a.shell(rest, depth, piped, hstrs)
+		a.inherit = nil
 		a.gcwd, a.gdyn, a.ccwd, a.ccwdKnown, a.cwdUnres = savedCwd, savedDyn, savedC, savedCK, savedU
 		if err != nil {
 			return err
@@ -889,7 +891,7 @@ func (a *Analyzer) cmd(words []string, depth int, piped, inLoose bool, hstrs, en
 			}
 			ch := a.activeStdin(stdin, piped, hstrs)
 			if stdinProgram(name, rest) {
-				if ch.proc { // T-2493: a process substitution on stdin (own or enclosing group) cannot be attached to the scan
+				if ch.proc && procStdinProgram(name, rest, a.text) { // T-2493: a process substitution on stdin (own or enclosing group) cannot be attached to the scan
 					return blockf("`" + name + "` reading its program from a process substitution on stdin cannot be inspected; " +
 						"write the code to a file and run that")
 				}
@@ -1387,8 +1389,11 @@ func (a *Analyzer) xargs(rest []string) error {
 
 // shell is a port of Analyzer.shell.
 func (a *Analyzer) shell(rest []string, depth int, piped bool, hstrs []string) error {
+	inh := a.inherit // T-2540: the stdin of the shell's enclosing group (set by cmd)
+	a.inherit = nil
 	i := 0
-	noexec := false // -n: read the script and check its syntax, run nothing
+	noexec := false      // -n: read the script and check its syntax, run nothing
+	stdinScript := false // -s: read the script from stdin even with positional arguments (T-2540)
 loop:
 	for i < len(rest) {
 		x := rest[i]
@@ -1401,10 +1406,16 @@ loop:
 				if i+1 >= len(rest) {
 					return blockf("shell -c without a payload: content cannot be inspected")
 				}
-				return a.script(rest[i+1], depth+1)
+				a.inherit = inh
+				err := a.script(rest[i+1], depth+1)
+				a.inherit = nil
+				return err
 			}
 			if !strings.HasPrefix(x, "--") && strings.Contains(x[1:], "n") && !strings.ContainsAny(x[1:], "oO") {
 				noexec = true
+			}
+			if !strings.HasPrefix(x, "--") && strings.Contains(x[1:], "s") && !strings.ContainsAny(x[1:], "oO") {
+				stdinScript = true
 			}
 			if x == "-o" || x == "-O" || x == "--rcfile" || x == "--init-file" {
 				i++
@@ -1417,6 +1428,16 @@ loop:
 	for _, h := range hstrs {
 		if err := a.script(h, depth+1); err != nil {
 			return err
+		}
+	}
+	if (i >= len(rest) || stdinScript) && inh != nil { // T-2540: the shell reads its script from its stdin
+		if inh.proc {
+			return blockf("shell reading a process substitution: content cannot be inspected")
+		}
+		for _, h := range inh.texts {
+			if err := a.script(h, depth+1); err != nil {
+				return err
+			}
 		}
 	}
 	switch {
