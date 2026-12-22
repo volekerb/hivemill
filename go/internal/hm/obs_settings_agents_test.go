@@ -128,7 +128,7 @@ func TestSettingsAgentModelNeedsConfirm(t *testing.T) {
 	}
 	form := url.Values{"csrf": {csrfToken(sess)}, "role": {"task"}, "model": {"claude-opus-5-5"}, "effort": {Defaults["effort"]}}
 	w := c.post("/settings/agents", form, sess)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), "Change 1 agent setting?") || !strings.Contains(w.Body.String(), "<code>claude-sonnet-5-5</code></td><td><code>claude-opus-5-5</code>") {
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "Change 1 agent setting?") || !strings.Contains(w.Body.String(), "<code>claude-sonnet-5-6</code></td><td><code>claude-opus-5-5</code>") {
 		t.Fatalf("first POST: %d, want the confirm page restating old -> new", w.Code)
 	}
 	if c.r.Store.Cfg("model") != Defaults["model"] || len(c.changes()) != 0 {
@@ -143,7 +143,7 @@ func TestSettingsAgentModelNeedsConfirm(t *testing.T) {
 		t.Fatalf("model = %q", got)
 	}
 	ch := c.changes()
-	if len(ch) != 1 || ch[0]["what"] != "model" || ch[0]["old"] != "claude-sonnet-5-5" || ch[0]["new"] != "claude-opus-5-5" || ch[0]["by"] != "owner-ui" {
+	if len(ch) != 1 || ch[0]["what"] != "model" || ch[0]["old"] != "claude-sonnet-5-6" || ch[0]["new"] != "claude-opus-5-5" || ch[0]["by"] != "owner-ui" {
 		t.Fatalf("audit %v", ch)
 	}
 	ck := flashOf(w.Result())

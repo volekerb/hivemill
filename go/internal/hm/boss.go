@@ -29,7 +29,7 @@ import (
 const BossName = "boss"
 
 func init() {
-	Defaults["boss_model"] = "claude-opus-5-5" // the boss session's model (never Fable)
+	Defaults["boss_model"] = "claude-opus-5-6" // the boss session's model (never Fable)
 	Defaults["boss_effort"] = "medium"         // its --effort
 	Defaults["boss_quote_ttl_s"] = "1800"      // an owner quote (--owner-words) must be from a prompt this recent
 }

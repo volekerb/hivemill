@@ -83,8 +83,8 @@ For an individual held run only the owner settles, the boss proposes the merge a
 | `max_waiting` | `20` | waiting runs (gated, judged, merging, held); reached = no new run |
 | `projects` | empty | project ids a plain `hivemill run` may pick from; empty = explicit task ids only |
 | `project.<id>.channel` | `edge` | `stable`: the project is run by the promoted binary (see Release channels) |
-| `model` | `claude-sonnet-5-5` | task session and judge model |
-| `risk_model` | `claude-opus-5-5` | model when a file the task declares in scope (`FILES:` line or scope criterion) or, for the judge, a file the diff changes matches a `sensitive_paths` entry of `ci/tier_rules.json`; also the judge of a T3 task (the task's tier or the gate's tier of the diff). Words in the task text never route a task. The RUN and JUDGE lines say why: `risk: sensitive path scope X` or `tier T3: judge only` |
+| `model` | `claude-sonnet-5-6` | task session and judge model |
+| `risk_model` | `claude-opus-5-6` | model when a file the task declares in scope (`FILES:` line or scope criterion) or, for the judge, a file the diff changes matches a `sensitive_paths` entry of `ci/tier_rules.json`; also the judge of a T3 task (the task's tier or the gate's tier of the diff). Words in the task text never route a task. The RUN and JUDGE lines say why: `risk: sensitive path scope X` or `tier T3: judge only` |
 | `risk_model_tier` | `judge` | what tier T3 alone routes to `risk_model`: `judge` = only the judge, so a T3 task without a sensitive path codes on `model`; `all` = the task session too (the behaviour before 2026-12-09). Owner-reserved |
 | `effort` | `medium` | `--effort` of every session |
 | `task_workflows` | `large` | which task sessions get the owner's request to use a dynamic workflow (the Workflow tool) in their first prompt: `off`, `large` (4 or more acceptance criteria, 6 or more scope paths, or T3) or `all`. Scope paths are the `FILES:` entries or the alternatives of the allow-list regexes, whichever are more. Eval and judge sessions never get it |

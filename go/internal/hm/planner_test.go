@@ -361,7 +361,7 @@ func TestPlannerPassRestartsADeadPlannerThenAlerts(t *testing.T) {
 	}
 	b, err := os.ReadFile(filepath.Join(r.Env.StateDir(), "spawn", PlannerName+".sh"))
 	if err != nil || !strings.Contains(string(b), "--resume 11111111-2222-4333-8444-555555555555") ||
-		!strings.Contains(string(b), "claude-opus-5-5") || !strings.Contains(string(b), "--effort medium") ||
+		!strings.Contains(string(b), "claude-opus-5-6") || !strings.Contains(string(b), "--effort medium") ||
 		!strings.Contains(string(b), "FACTORY_AGENT=planner") {
 		t.Fatalf("spawn script: %s %v", b, err)
 	}

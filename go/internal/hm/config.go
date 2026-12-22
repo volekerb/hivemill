@@ -20,8 +20,8 @@ var Defaults = map[string]string{
 	"max_concurrent":    "2",                 // working runs at one time (working, judging)
 	"max_waiting":       "20",                // waiting runs (CI, merge, held for the owner): reached = no new run
 	"projects":          "",                  // project ids a plain `hivemill run` may pick ready tasks from; empty = explicit ids only
-	"model":             "claude-sonnet-5-5", // task session and judge
-	"risk_model":        "claude-opus-5-5",   // when a declared-scope or changed file is a sensitive path; and for the judge of a T3 task
+	"model":             "claude-sonnet-5-6", // task session and judge
+	"risk_model":        "claude-opus-5-6",   // when a declared-scope or changed file is a sensitive path; and for the judge of a T3 task
 	"risk_model_tier":   "judge",             // judge: tier T3 alone picks risk_model for the judge only; all: for the task session too
 	"effort":            "medium",            // --effort of every session
 	// required checks (required_checks.go)
@@ -80,7 +80,7 @@ var Defaults = map[string]string{
 	"upstream_goal": "", // the factory runner's goal `upstream add` files under
 	// planner (planner.go): one long-lived session that keeps the ready queues full and turns failures into a next step
 	"planner_queue_min": "3",               // lint-passing ready tasks wanted per project with an active goal
-	"planner_model":     "claude-opus-5-5", // the planner session's model (never Fable)
+	"planner_model":     "claude-opus-5-6", // the planner session's model (never Fable)
 	"planner_effort":    "medium",          // its --effort
 	"planner_min_gap_s": "900",             // at most one wake per this many seconds (not for an owner answer or a manual wake)
 	"planner_ack_s":     "900",             // a delivered work item still open after this many seconds is delivered again; an unchanged level only beside news
