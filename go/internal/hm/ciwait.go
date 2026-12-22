@@ -258,3 +258,33 @@ func logTail(log string, n, budget int) string {
 	}
 	return strings.Join(lines, "\n")
 }
+
+// finishedFailed is the latest check rows that completed failed, while others may still run: ciRows reads each row
+// still running (or cancelled) as skipped, so only the rows that finished decide.
+func finishedFailed(checks []map[string]any) []map[string]any {
+	done := make([]map[string]any, len(checks))
+	for i, c := range checks {
+		d := make(map[string]any, len(c)+2)
+		for k, v := range c {
+			d[k] = v
+		}
+		if _, failed := ciRows([]map[string]any{c}); failed == nil {
+			d["status"], d["conclusion"], d["state"] = "COMPLETED", "SKIPPED", "SUCCESS"
+		}
+		done[i] = d
+	}
+	_, failed := ciRows(done)
+	return failed
+}
+
+// dropLocalCIJob ends the local CI job of a task's head, if it has one, under the local CI lock.
+func (r *Runner) dropLocalCIJob(task, head string) {
+	l := r.lock("localci", true)
+	if l == nil {
+		return
+	}
+	defer l.Close()
+	if j := r.localJobOf(task, head); j != nil {
+		r.dropCIJob(j)
+	}
+}
