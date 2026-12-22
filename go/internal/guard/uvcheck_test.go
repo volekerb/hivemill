@@ -2,8 +2,10 @@ package guard
 
 import (
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // T-1018: Go mirror of tests/test_worker_guard_uv_wrapper.py (T-0880). The cases and reasons are those of the Python
@@ -111,11 +113,152 @@ func TestWholePushAcceptsUvPrefix(t *testing.T) {
 	}
 }
 
+// The name is from the Python guard, which did not forward heredoc bodies. Since T-1052 they are forwarded and scanned.
 func TestUvRunWrapperHeredocNotForwarded(t *testing.T) {
-	body := "import subprocess; subprocess.run([\"git\",\"push\"])"
-	c := "uv run python3 <<'EOF'\n" + body + "\nEOF"
+	c := "uv run python3 <<'EOF'\n" + uvPyPush + "\nEOF"
+	if msg, blocked := uvBlockMsg(t, c, "qa"); !blocked || !strings.Contains(msg, "stdin code") {
+		t.Errorf("qa heredoc %q: got %q blocked=%v, want the stdin code refusal", c, msg, blocked)
+	}
+	c = "uv run python3 <<'EOF'\nprint('hello')\nEOF"
 	if msg, blocked := uvBlockMsg(t, c, "qa"); blocked {
-		t.Errorf("qa heredoc %q: blocked (%s), want allowed (Python uv_check does not forward heredoc stdin)", c, msg)
+		t.Errorf("qa heredoc %q: blocked (%s), want allowed", c, msg)
+	}
+}
+
+// T-0997 (nested shells behind an unknown uv option) and T-1052 (stdin code under uv run).
+func TestUvRunNestedAndStdinScanned(t *testing.T) {
+	heredoc := " <<'EOF'\n" + uvPyPush + "\nEOF"
+	literal := " <<< '" + uvPyPush + "'"
+	pipe := "echo '" + uvPyPush + "' | "
+	script := filepath.Join(t.TempDir(), "bad.sh")
+	writeFile(t, filepath.Dir(script), "bad.sh", "#!/bin/sh\ngit push origin main\n")
+	nested := []string{
+		"uv run --foo bar bash -c 'git push'",
+		"uv run --foo bar --baz qux sh -c 'git push origin main'",
+		"uv run --foo bar --with x --baz=1 bash -c 'git push'",
+		"uv run --foo bar -- bash -lc 'git push'",
+		"uv run --foo bar env bash -c 'git push'",
+		"uv --color never run --foo bar /bin/bash -o pipefail -c 'git push'",
+		"uvx --foo bar bash -c 'git push'",
+		"uv run --foo bar bash <<< 'git push'",
+		"uv run --foo bar bash <<'EOF'\ngit push\nEOF",
+		"echo 'git push' | uv run --foo bar bash",
+		"uv run --foo bar bash no-such-script.sh",
+		"uv run --foo bar env bash -euo pipefail -c 'git push'",
+		"uv run --foo bar mytool bash +x -euo pipefail -c 'git push'",
+		"uv run --foo bar timeout 5 sh -c 'git push'",
+		"uv run --foo bar bash -euo pipefail -c 'git push'",
+		"uv run --foo bar bash -c -e 'git push'",
+		"uv run --foo bar bash -ceo pipefail 'git push'",
+		"uv run --foo bar uv run bash -c 'git push'",
+		"uv run --foo bar bash -c - 'git push'",
+		"uv run --foo bar zsh -opipefail -c 'git push'",
+		"uv run --foo bar zsh -copipefail 'git push'",
+		"cd .git; uv run --foo bar bash -c 'cd /tmp'; echo x > config", // the cd stays in the nested shell
+		"uv run --foo bar mytool fish -C 'git push'",
+		"uv run --foo bar mytool fish --command 'git push'",
+		"uv run --foo bar mytool fish --command='git push'",
+		"uv run --foo bar " + script,
+		"F=.git/config; uv run --foo bar mytool bash -c 'F=x'; echo hi > $F", // the child's F stays in the child
+		"uv run --foo bar mytool fish -C true -c 'git push'",
+		"uv run --foo bar mytool fish --init-command=true --command 'git push'",
+		"uv run --foo bar mytool fish -Ctrue -c 'git push'",
+		"uv run --foo bar mytool fish -d 2 -c 'git push'",
+		"uv run --foo bar fish -C true <<< 'git push'", // init only: the program on stdin is still checked
+		"F=.git/config; uv run --foo bar env bash -c 'F=x'; echo hi > $F",
+		"F=.git/config; uv run --foo bar bash <<< 'F=x'; echo hi > $F",
+		"uv run --foo bar mytool fish -p x -c 'git push'",
+		"uv run --foo bar mytool fish --comm 'git push'",
+		"uv run --foo bar mytool fish -C 'echo \\' -c 'git push'",
+		"uv run --foo bar fish -c 'git push' -c true",
+		"uv run --foo bar mytool fish --command 'git push' --command=true",
+		"uv run --foo bar eval 'git push'",
+		"uv run --foo bar mytool eval 'git push'",
+	}
+	stdin := []string{
+		"uv run python3" + heredoc, "uv run python3 -" + heredoc, "uv run --with x -- python3" + heredoc,
+		"uvx python3" + heredoc, "uv run env python3" + heredoc, "env uv run python3" + heredoc,
+		"uv run -" + heredoc, "uv run -" + literal, pipe + "uv run -", "uv run --foo bar -" + heredoc,
+		"uv run --script /dev/stdin" + heredoc, "uv run --foo bar uv run python3" + heredoc, "uv run --foo bar uv run -" + heredoc,
+		"uv run -- -" + heredoc, "uv run --foo bar -- -" + heredoc, "uv run --foo bar env python3" + heredoc,
+		"uv run --foo bar python3" + heredoc, "uv run --foo bar python3" + literal, pipe + "uv run --foo bar python3",
+		"uv run - < <(printf x)", "uv run --foo bar python3 < <(printf x)",
+		"cat <<'EOF' | uv run python3\n" + uvPyPush + "\nEOF",
+		"uv run python3 <<'EOF'\nimport os; os.system('gh pr merge 1')\nEOF",
+		"uv run python3 <<'EOF'\nimport zipfile; zipfile.ZipFile('a').extractall('x')\nEOF",
+	}
+	allowed := []string{
+		"uv run --foo bar mytool fish -C true -c 'echo hi'",
+		"uv run --compile python3 -c 'print(1)'",
+		"uv run --foo bar bash -c 'git status'",
+		"uv run --foo bar bash <<< 'echo hi'",
+		"uv run --cache-dir /tmp/c bash -euo pipefail -c 'git status'",
+		"uv run --foo bar uvx ruff check .",
+		"uv run --foo bar bash -c 'cd .git'; echo x > config",
+		"uv run --foo bar zsh -opipefail -c 'git status'",
+		"uv run --system-certs mytool --shell bash out.txt",
+		"uv run --color never pytest -k bash tests/test_x.py",
+		"uv run --color never pytest tests/test_x.py -k sh",
+		"echo hi | uvx --quiet pygmentize -l bash",
+		"uv run --quiet mytool --shell bash no-such-script.sh",
+		"uv run --no-default-groups mytool --shell bash out.txt",
+		"uv run -vv mytool --shell bash out.txt",
+		"uv run -p3.12 mytool --shell bash out.txt",
+		"echo 'git push docs' | uv run --color never pygmentize -l python",
+		"uv run --no-editable black - <<'EOF'\ndef extract(x): pass\nEOF",
+		"uv run python3 <<'EOF'\nprint('hello')\nEOF",
+		"uv run - <<'EOF'\nprint('hello')\nEOF",
+		"echo 'print(1)' | uv run --foo bar python3 -",
+		"uv run python3 script.py" + heredoc, // the program is the file: stdin is data
+		"uv run --with requests python3 script.py",
+		"uvx ruff check .",
+		"uv sync",
+	}
+	for _, role := range []string{"qa", "reviewer", "researcher"} {
+		for _, c := range append(append([]string{}, nested...), stdin...) {
+			if _, blocked := uvBlockMsg(t, c, role); !blocked {
+				t.Errorf("%s %q: allowed, want blocked", role, c)
+			}
+		}
+		for _, c := range allowed {
+			if msg, blocked := uvBlockMsg(t, c, role); blocked {
+				t.Errorf("%s %q: blocked (%s), want allowed", role, c, msg)
+			}
+		}
+	}
+	for _, c := range nested {
+		if _, blocked := uvBlockMsg(t, c, "coder"); !blocked {
+			t.Errorf("coder %q: allowed, want blocked", c)
+		}
+	}
+	for _, c := range allowed {
+		if msg, blocked := uvBlockMsg(t, c, "coder"); blocked {
+			t.Errorf("coder %q: blocked (%s), want allowed", c, msg)
+		}
+	}
+}
+
+// Repeated nested uv calls are checked in bounded time.
+func TestUvRunNestedChainBounded(t *testing.T) {
+	chains := []string{ // many possible positions, within the nesting limit
+		strings.Repeat("uv run "+strings.Repeat("--a uv ", 20), 5),
+		strings.Repeat("uv run "+strings.Repeat("--a env ", 20), 5),
+		strings.Repeat("uv run "+strings.Repeat("--a bash -c x ", 20), 5),
+	}
+	for _, unit := range []string{"uv run --a uv ", "uv run --a uv uv ", "uv run --a b uv --c uv ", "uvx --a uvx ", "uv run --a env --b bash ",
+		"uv run --a /usr/bin/uv ", "/usr/bin/uv run --a ./uv run --a uv ", "uvx --a /opt/uvx "} {
+		chains = append(chains, strings.Repeat(unit, 30))
+	}
+	for _, chain := range chains {
+		for _, pre := range []string{"", "env ", "uv run --a b env "} {
+			start := time.Now()
+			uvBlockMsg(t, pre+chain+"ls", "qa")
+			d := time.Since(start)
+			t.Logf("%v after %q: %.40q", d, pre, chain)
+			if d > 5*time.Second {
+				t.Errorf("%.40q after %q: took %v", chain, pre, d)
+			}
+		}
 	}
 }
 
