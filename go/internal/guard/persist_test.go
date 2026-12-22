@@ -1020,6 +1020,12 @@ func TestDownloadExpansionPerCommand(t *testing.T) {
 		c.allowed("curl --remote-name-all "+strings.Join(urls[:100], " "), "coder", "/tmp")
 		c.blocked("wget -r 'https://h/"+strings.Repeat("a/", 20000)+"f'", "coder", "/tmp")
 		c.allowed("wget -r 'https://h/"+strings.Repeat("a/", 20)+"f'", "coder", "/tmp")
+		c.blocked("wget -r 'https://h/"+strings.Repeat("a/", 20000)+"{x,y}'", "coder", "/tmp")
+		var subst []string
+		for i := 0; i < curlGlobMax+1; i++ {
+			subst = append(subst, "https://h/x/$(f)")
+		}
+		c.blocked("curl --remote-name-all "+strings.Join(subst, " "), "coder", "/tmp")
 		// (4) the size is checked before a group is split, and a failed expansion is paid
 		b := newExpandBudget()
 		if _, ok := braceExpandIn("/tmp/{"+strings.Repeat(",", 1<<20)+"}", &b); ok || b.n != 0 || b.bytes != 0 {

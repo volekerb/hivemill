@@ -2552,7 +2552,11 @@ func urlFileNames(tool, u string, tree bool, b *expandBudget) (out []string, ok 
 	}
 	if i := strings.IndexAny(u, "$`"); i >= 0 && hasSubst(u[i:]) && !strings.ContainsAny(u[:i], "?#") {
 		if strings.LastIndexByte(u, '/') < strings.LastIndexAny(u, ")`") { // the substitution is in the last part
-			return []string{u[strings.LastIndexByte(u[:i], '/')+1:]}, true
+			n := u[strings.LastIndexByte(u[:i], '/')+1:]
+			if b != nil && !b.take(1, len(n)) {
+				return nil, false
+			}
+			return []string{n}, true
 		}
 	}
 	if i := strings.IndexByte(u, '#'); i >= 0 {
@@ -2577,16 +2581,18 @@ func urlFileNames(tool, u string, tree bool, b *expandBudget) (out []string, ok 
 	}
 	// every name is paid, before any is dropped (T-2536); one with a brace group and no expansion is paid when
 	// downloadTargets expands it
+	// as an entry; its bytes are paid here
 	paid := func(n string) bool { return !strings.Contains(n, "{") || strings.ContainsAny(n, "$`") }
 	names := []string{pyBasename(u)}
-	count, size := 0, 0
+	count, size := 0, len(names[0])
 	if paid(names[0]) {
-		count, size = 1, len(names[0])
+		count = 1
 	}
 	for p, more := u, tree; more; _, p, more = strings.Cut(p, "/") {
 		names = append(names, p)
+		size += len(p)
 		if paid(p) {
-			count, size = count+1, size+len(p)
+			count++
 		}
 		if b != nil && !b.fits(count, size) {
 			return nil, false
