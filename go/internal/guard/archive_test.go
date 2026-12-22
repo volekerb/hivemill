@@ -188,3 +188,73 @@ func TestArchiveLauncherAndSiblingTools(t *testing.T) {
 		"x86_64-linux-gnu-ar t a.a")
 	a.expect(t, noPushRolesList, o, 0, "llvm-ar x a.a")
 }
+
+// T-0953 items 1, 3, 4, 5 and 6: a program that may change files (a stdin program behind an option, a script, inline code
+// by option, a pypy program) before an extraction counts as a filesystem change, so the extraction is refused; item 2
+// (sibling ar response files) is refused by the base already. The item 5 allowed forms stay allowed on their own, and the
+// ones that run no program stay allowed before an extraction too.
+func TestArchiveProgramBeforeExtraction(t *testing.T) {
+	a := newArchiveFix(t)
+	s, z, clean := a.scratch, a.scratch+"/a.zip", a.scratch+"/clean"
+	if err := os.MkdirAll(clean, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(z, zipBytes(t, "f"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	then := func(cmds ...string) []string {
+		out := make([]string, len(cmds))
+		for i, c := range cmds {
+			out[i] = c + " ; unzip " + z + " -d " + clean
+		}
+		return out
+	}
+	heredoc := func(prog string) string { return prog + " <<'E'\n1\nE\nunzip " + z + " -d " + clean }
+	refused := []string{
+		heredoc("ruby -w"), heredoc("node --no-warnings"), // item 1
+		"gcc-ar @opts", "llvm-ar @opts", // item 2
+		`C=x; python3 -c "$C"; unzip ` + z + " -d " + clean, // item 4
+	}
+	refused = append(refused, then(
+		"python3 w.py", "node w.js", "ruby w.rb", "lua w.lua", "php w.php", "deno run w.ts", "bun w.js", // item 3
+		"node -e code", "ruby -e code", "perl -e code", "perl -pe code", "php -r code", "php -R x", "php -B x", // item 5
+		"php --run x", "lua -e code", "deno eval code", "node -r x.js -e code", "node --eval=code", "ruby -we code",
+		"pypy3 -c code", "pypy -c code", "pypy3 w.py", // item 6
+	)...)
+	a.expect(t, noPushRolesList, s, 2, refused...)
+	item5 := []string{"node x.js -c", "node -r x.js", "ruby -c x.rb", "ruby -E utf-8 x.rb", "node -print x", "python3 x.py -c"}
+	allowed := append([]string{"unzip " + z + " -d " + clean}, item5...)
+	allowed = append(allowed, then("ruby -c x.rb", "node -print x", "node --check x.js", "php -l x.php", "node --version",
+		"python3 -m json.tool f", "deno check x.ts", "pypy3 --version")...)
+	a.expect(t, noPushRolesList, s, 0, allowed...)
+	for _, c := range []struct {
+		name string
+		args []string
+		want bool
+	}{
+		{"node", []string{"x.js", "-c"}, true}, {"node", []string{"-r", "x.js"}, true}, {"node", []string{"-print", "x"}, false},
+		{"ruby", []string{"-c", "x.rb"}, false}, {"ruby", []string{"-E", "utf-8", "x.rb"}, true}, {"ruby", []string{"-Ec", "x.rb"}, true},
+		{"ruby", []string{"x.rb", "-c"}, true}, {"php", []string{"-t", "docs", "-l", "x.php"}, false}, {"lua", []string{"-v", "x.lua"}, true},
+		{"python3", []string{"x.py", "-c"}, true}, {"python3", []string{"-m", "json.tool"}, false}, {"python3", []string{"-V"}, false},
+		{"node", []string{"--", "-c"}, true}, {"deno", []string{"info"}, false}, {"jruby", []string{"-e", "x"}, true},
+		{"echo", []string{"x"}, false},
+		// review round: a preload runs under a check option, unknown V8 flags still run the script, python modules run
+		// code, versioned names, deno global values, ruby attached and in-place options, and python `--`
+		{"node", []string{"-r", "./w.js", "-c", "x.js"}, true}, {"ruby", []string{"-r./w.rb", "-c", "x.rb"}, true},
+		{"php", []string{"-d", "auto_prepend_file=w.php", "-l", "x.php"}, true}, {"node", []string{"-expose-gc", "w.js"}, true},
+		{"python3", []string{"-m", "w"}, true}, {"python3", []string{"-mw"}, true}, {"python3", []string{"-Wonce", "-m", "json.tool", "f"}, false},
+		{"php8.2", []string{"w.php"}, true}, {"lua5.4", []string{"w.lua"}, true}, {"luajit", []string{"w.lua"}, true},
+		{"deno", []string{"-L", "info", "run", "w.ts"}, true}, {"deno", []string{"--log-level", "info", "run", "w.ts"}, true},
+		{"ruby", []string{"-i.c", "-n", "w.rb"}, true}, {"ruby", []string{"-xch", "w.rb"}, true},
+		{"python3", []string{"--", "-m", "x"}, true}, {"python3", []string{"--"}, true},
+		{"php", []string{"-z", "./e.so", "-l", "x.php"}, true}, {"php", []string{"-c", "php.ini", "-l", "x.php"}, true},
+		{"node", []string{"-c", "--run", "build"}, true}, {"node", []string{"--env-file=.env", "-c", "x.js"}, true},
+		{"ruby", []string{"-F", "w.rb", "-c"}, true},
+		{"python3", []string{"-i", "-m", "json.tool", "f"}, true}, {"nodejs-18", []string{"w.js"}, true}, {"pypy-3", []string{"w.py"}, true},
+		{"node", []string{"--experimental-default-config-file", "-c", "x.js"}, true}, {"deno", []string{"doc", "--html", "x.ts"}, true},
+	} {
+		if got := inlineInterpreter(c.name, c.args); got != c.want {
+			t.Errorf("inlineInterpreter(%q, %q) = %v, want %v", c.name, c.args, got, c.want)
+		}
+	}
+}
