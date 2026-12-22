@@ -58,6 +58,7 @@ type Run struct {
 	RoundStart                                                string // when the current round began (review evidence must be newer)
 	IdleNudges                                                int
 	Verdicts                                                  []Verdict
+	HoldReasons                                               []string `json:",omitempty"` // every reason of the judge HOLD in MergeHold, whole (JudgeHoldReasons)
 	History                                                   []string
 	LastGate                                                  *GateRecord
 	// Eval runs (eval.go) measure the review layers on a prepared branch and are never merged.

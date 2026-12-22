@@ -1402,6 +1402,9 @@ func OwnerMerges(why string) bool { return strings.HasSuffix(why, "the owner mer
 // once so a merge by hand finishes the run.
 func (r *Runner) hold(run *Run, why string) {
 	run.State, run.Outcome, run.MergeHold = Held, "held for owner", why
+	if !strings.HasPrefix(why, "judge HOLD") {
+		run.HoldReasons = nil // the judge reasons are kept only while a judge HOLD stands
+	}
 	run.HeldApproval = nil // an approval is for one hold: a new hold needs a new answer (reaskApproval)
 	run.OwnerMerge, run.Handoff = "", ""
 	run.HeldAt = time.Now().UTC().Format(time.RFC3339) // an owner merge takes only a message typed after this

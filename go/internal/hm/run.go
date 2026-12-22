@@ -934,6 +934,49 @@ func truncate(s string, n int) string {
 	return s
 }
 
+// holdStatusCmd is the command that prints a held run's judge reasons whole (hivemill run status).
+func holdStatusCmd(task string) string { return "hivemill run status " + task }
+
+// cutNamingStatus is truncate that, when it cuts, names the command that prints the whole text.
+func cutNamingStatus(task, s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return truncate(s, n) + " ... (full reasons: " + holdStatusCmd(task) + ")"
+}
+
+// judgeHoldText is the hold text judged writes for a judge HOLD with these reasons.
+func judgeHoldText(reasons []string) string {
+	return "judge HOLD: " + truncate(strings.Join(reasons, "; "), 500)
+}
+
+// JudgeHoldReasons returns every reason of the judge HOLD the run is held on, whole: the ones saved with the hold, or
+// for a run held before they were saved, the reasons of its newest HOLD verdict. Only reasons that wrote the run's
+// current hold text count (an overrule note after it aside): a hold of another round or kind shows none. Nil when the
+// run is not held on such a judge HOLD or no reasons were kept.
+func JudgeHoldReasons(run *Run) []string {
+	hold := baseHold(run.MergeHold)
+	if !strings.HasPrefix(hold, "judge HOLD: ") {
+		return nil
+	}
+	if len(run.HoldReasons) > 0 && judgeHoldText(run.HoldReasons) == hold {
+		return run.HoldReasons
+	}
+	for i := len(run.Verdicts) - 1; i >= 0; i-- {
+		if v := run.Verdicts[i]; v.Verdict == VerdictHold && len(v.Reasons) > 0 && judgeHoldText(v.Reasons) == hold {
+			return v.Reasons
+		}
+	}
+	return nil
+}
+
+// holdCut reports whether hold, a judge HOLD text, shows less than the run's judge reasons.
+func holdCut(run *Run, hold string) bool {
+	const p = "judge HOLD: "
+	reasons := JudgeHoldReasons(run)
+	return strings.HasPrefix(hold, p) && len(reasons) > 0 && baseHold(hold) != p+strings.Join(reasons, "; ")
+}
+
 // Pass reads every open PR with one query (prpoll.go), advances every active run once, checks for a revert, then starts
 // ready tasks. A project on the stable channel is not run here: the pass starts the stable binary for it (PassProject).
 func (r *Runner) Pass(startNew bool) error {
@@ -1376,16 +1419,21 @@ func (r *Runner) judged(run *Run) {
 		return
 	}
 	if v.Verdict == VerdictMerge {
+		run.HoldReasons = nil
 		run.State = Merging
 		return
 	}
 	if v.Verdict == VerdictHold {
-		run.History = append(run.History, fmt.Sprintf("round %d: judge HOLD: %s", run.Round, truncate(strings.Join(v.Reasons, "; "), 300)))
+		run.History = append(run.History, fmt.Sprintf("round %d: judge HOLD: %s", run.Round, cutNamingStatus(run.Task, strings.Join(v.Reasons, "; "), 300)))
 		ha := run.HeldApproval
-		r.hold(run, "judge HOLD: "+truncate(strings.Join(v.Reasons, "; "), 500))
+		// the hold keeps its short text (MergeHold is compared by approvals and the repeat-question check); the
+		// reasons are kept whole beside it for run status
+		run.HoldReasons = slices.Clone(v.Reasons)
+		r.hold(run, judgeHoldText(v.Reasons))
 		r.afterApproval(run, run.Head, ha, run.MergeHold, true, false)
 		return
 	}
+	run.HoldReasons = nil // no judge HOLD stands any more
 	reasons := strings.Join(v.Reasons, "; ")
 	if v.Invalid && invalidVerdicts(run, v.Head) < 2 {
 		// the judge's output was malformed (a misquoted criterion, no fenced JSON) twice in one session: that says

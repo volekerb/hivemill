@@ -1342,6 +1342,9 @@ func (r *Runner) fileHeldAsk(s *SQLite, x *Run, why string) {
 		q = fmt.Sprintf("%s is held for you: %s. %s. %s %s The PR must remain at that head. Do not merge without a successful gate. The log ends:\n%s",
 			x.Task, why, pr, r.automaticRuns(x, c.Head), repair, tail)
 	}
+	if holdCut(x, why) { // the hold keeps its short text, which sameHold compares; the reasons are whole in run status
+		q += " The judge reasons are cut above; full reasons: " + holdStatusCmd(x.Task)
+	}
 	to, item := heldAskRoute(x)
 	if to != AskToOwner { // worded by addressee: a question to the boss does not read as the owner's
 		q = strings.Replace(q, " is held for you: ", " is held for the "+to+": ", 1)
