@@ -40,6 +40,71 @@ func braceExpand(t string) []string {
 	return []string{t}
 }
 
+// expandBytes is the most bytes one check spends on the names a brace group or a curl URL glob expands to (T-2536).
+const expandBytes = 1 << 20
+
+// expandBudget is what is left of the expansion limit of one check: entries and bytes. A download command shares one
+// across all its URLs and output names.
+type expandBudget struct{ n, bytes int }
+
+func newExpandBudget() expandBudget { return expandBudget{curlGlobMax, expandBytes} }
+
+// fits reports whether n more entries of size bytes in all stay within b.
+func (b *expandBudget) fits(n, bytes int) bool { return n <= b.n && bytes <= b.bytes }
+
+// take spends n entries and bytes of b; false, with b unchanged, when they do not fit.
+func (b *expandBudget) take(n, bytes int) bool {
+	if !b.fits(n, bytes) {
+		return false
+	}
+	b.n, b.bytes = b.n-n, b.bytes-bytes
+	return true
+}
+
+// braceExpandIn is braceExpand within b: every string it builds is paid from b, each name it returns also as an entry.
+// ok is false, with no list, when that takes more than b has left.
+func braceExpandIn(t string, b *expandBudget) (out []string, ok bool) {
+	for i := 0; i < len(t); i++ {
+		if t[i] != '{' {
+			continue
+		}
+		end := -1
+		for j := i + 1; j < len(t); j++ {
+			if t[j] == '{' {
+				break
+			}
+			if t[j] == '}' {
+				end = j
+				break
+			}
+		}
+		if end < 0 || !strings.Contains(t[i+1:end], ",") {
+			continue
+		}
+		// each alternative is at least one name: check the size before splitting the group (T-2536)
+		if k := strings.Count(t[i+1:end], ",") + 1; k > b.n || k > b.bytes || k*(i+len(t)-end-1)+end-i-1-(k-1) > b.bytes {
+			b.n, b.bytes = 0, 0 // a failed expansion spends what is left
+			return nil, false
+		}
+		for _, alt := range strings.Split(t[i+1:end], ",") {
+			if !b.take(0, i+len(alt)+len(t)-end-1) {
+				b.n, b.bytes = 0, 0
+				return nil, false
+			}
+			more, ok := braceExpandIn(t[:i]+alt+t[end+1:], b)
+			if !ok {
+				return nil, false
+			}
+			out = append(out, more...)
+		}
+		return out, true
+	}
+	if !b.take(1, 0) {
+		return nil, false
+	}
+	return []string{t}, true
+}
+
 // repoCfgPath is a port of repo_cfg_path (T-0226): c, a normalised absolute path, is repo git config outside the
 // worker's scratchpad: <x>/.git/config*, <x>/.git/worktrees/<n>/config*, <x>/.git/info/attributes, or the same
 // files of a bare repo (HEAD and objects/ beside). T-0770: scratchOK=false (no-push roles) drops the scratchpad
@@ -87,7 +152,12 @@ func hasGlob(s string) bool { return strings.ContainsAny(s, "*?[") }
 // protected file or inside a protected tree.
 func persistPath(p string, ancestor, scratchOK bool) bool {
 	h := mustHost()
-	for _, t := range braceExpand(p) {
+	budget := newExpandBudget()
+	ts, ok := braceExpandIn(p, &budget)
+	if !ok {
+		return true // too many names to check: fail closed (T-2536)
+	}
+	for _, t := range ts {
 		cands := []string{pyNormpath(t)}
 		if !hasGlob(t) {
 			cands = append(cands, pyRealpath(t))

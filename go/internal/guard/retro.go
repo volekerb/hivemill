@@ -335,7 +335,12 @@ func retroRolesPath(p string, spelled bool) bool {
 	if spelled || strings.ContainsAny(p, "$`") {
 		return retroRolesCode(p)
 	}
-	for _, t := range braceExpand(p) {
+	budget := newExpandBudget()
+	ts, ok := braceExpandIn(p, &budget)
+	if !ok {
+		return true // too many names to check: fail closed (T-2536)
+	}
+	for _, t := range ts {
 		if hasGlob(t) {
 			if retroRolesGlob(t, false) {
 				return true
