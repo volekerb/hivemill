@@ -259,7 +259,12 @@ func (a *Analyzer) protHit(word string, ancestor bool, base string, baseKnown bo
 		w = substVars(w, a.vars)
 		t := a.cfgExpand(w)
 		unres := tildeUnres(w, baseKnown)
-		for _, e := range braceExpand(t) {
+		budget := newExpandBudget()
+		es, ok := braceExpandIn(t, &budget)
+		if !ok {
+			return true // too many names to check: fail closed (T-2536)
+		}
+		for _, e := range es {
 			if unres {
 				for _, m := range protMarkers {
 					if strings.Contains(e, m) {

@@ -81,8 +81,14 @@ func braceExpandIn(t string, b *expandBudget) (out []string, ok bool) {
 		if end < 0 || !strings.Contains(t[i+1:end], ",") {
 			continue
 		}
+		// each alternative is at least one name: check the size before splitting the group (T-2536)
+		if k := strings.Count(t[i+1:end], ",") + 1; k > b.n || k > b.bytes || k*(i+len(t)-end-1)+end-i-1-(k-1) > b.bytes {
+			b.n, b.bytes = 0, 0 // a failed expansion spends what is left
+			return nil, false
+		}
 		for _, alt := range strings.Split(t[i+1:end], ",") {
 			if !b.take(0, i+len(alt)+len(t)-end-1) {
+				b.n, b.bytes = 0, 0
 				return nil, false
 			}
 			more, ok := braceExpandIn(t[:i]+alt+t[end+1:], b)

@@ -2114,7 +2114,7 @@ func (a *Analyzer) downloadTargets(name string, args []string, stdin stdinChanne
 	if byURL {
 		for _, w := range words {
 			names, ok := urlFileNames(name, expand(w), tree, &budget)
-			if !ok && !onlyHeader { // also when an output option may name this one: which URL an option is for is not certain from the words
+			if !ok && (name != "curl" || !onlyHeader) { // also when an output option may name this one: which URL an option is for is not certain from the words
 				verdict = downloadTooMany
 			}
 			outs = append(outs, names...)
@@ -2527,7 +2527,8 @@ func urlFileNames(tool, u string, tree bool, b *expandBudget) (out []string, ok 
 	if tool == "curl" && strings.Contains(u, "{") && !strings.Contains(u, "${") && !hasSubst(u) {
 		urls, ok := curlGlobIn(u, b)
 		if !ok { // still fine when the groups that are too many have no part in the name
-			out = []string{"$" + u} // persistHit reads a word with an expansion for the protected names in it
+			b.take(0, min(len(u), b.bytes)) // the failed expansion is paid too (T-2536)
+			out = []string{"$" + u}         // persistHit reads a word with an expansion for the protected names in it
 			part, end := curlNamePart(u)
 			if strings.Contains(part, `\`) { // an escaped brace: curlGroup does not see where the groups end
 				return out, false
@@ -2574,9 +2575,25 @@ func urlFileNames(tool, u string, tree bool, b *expandBudget) (out []string, ok 
 	if !strings.ContainsAny(u, "/$`") {
 		return nil, true // a host alone
 	}
+	// every name is paid, before any is dropped (T-2536); one with a brace group and no expansion is paid when
+	// downloadTargets expands it
+	paid := func(n string) bool { return !strings.Contains(n, "{") || strings.ContainsAny(n, "$`") }
 	names := []string{pyBasename(u)}
+	count, size := 0, 0
+	if paid(names[0]) {
+		count, size = 1, len(names[0])
+	}
 	for p, more := u, tree; more; _, p, more = strings.Cut(p, "/") {
 		names = append(names, p)
+		if paid(p) {
+			count, size = count+1, size+len(p)
+		}
+		if b != nil && !b.fits(count, size) {
+			return nil, false
+		}
+	}
+	if b != nil && !b.take(count, size) {
+		return nil, false
 	}
 	for _, n := range names {
 		if n != "" && (!strings.ContainsAny(n, "$`") || PersistCode(n)) {

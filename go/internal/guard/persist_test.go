@@ -947,7 +947,7 @@ func TestDownloadExpansionPerCommand(t *testing.T) {
 		c := chk{t}
 		c.allowed("cd /tmp/x && curl -O 'https://h/"+group(1000, "b")+"'", "coder", "/tmp")
 		c.blocked("curl -O 'https://h/$(echo "+pairs(30)+")'", retroRole, "/tmp")
-		if err := Check(`curl -o "$(printf %s /tmp/`+pairs(12)+`)" https://h/x`, "/tmp", retroRole, false); err == nil || !strings.Contains(err.Error(), "in one command") {
+		if err := Check(`curl -o "$(printf %s /tmp/`+pairs(12)+`)" https://h/x`, "/tmp", retroRole, false); err == nil {
 			t.Errorf("retro: an oversized substitution name is not refused by the limit: %v", err)
 		}
 		c.allowed(`curl -o "$(printf %s /tmp/`+pairs(2)+`)" https://h/x`, retroRole, "/tmp")
@@ -1003,6 +1003,32 @@ func TestDownloadExpansionPerCommand(t *testing.T) {
 		}
 		c.allowed("curl -O 'https://h/${UNSET}/{a,b}{c,d}'", "coder", "/tmp")
 		c.blocked("cd ~ && curl -O 'https://h/${UNSET}/{.bashrc,b}'", "coder", "/tmp")
+	})
+
+	t.Run("round 2 review", func(t *testing.T) {
+		c := chk{t}
+		// (1) the retro role's path check is bounded, also for groups from a variable
+		c.blocked("echo x > '/tmp/"+pairs(30)+"'", retroRole, "/tmp")
+		c.blocked("X='"+pairs(30)+"'; echo x > \"/tmp/$X\"", retroRole, "/tmp")
+		c.allowed("echo x > '/tmp/"+pairs(3)+"'", retroRole, "/tmp")
+		// (2) plain URL names and wget tree paths are paid from the one budget
+		var urls []string
+		for i := 0; i < curlGlobMax+1; i++ {
+			urls = append(urls, "https://h/f"+strconv.Itoa(i))
+		}
+		c.blocked("curl --remote-name-all "+strings.Join(urls, " "), "coder", "/tmp")
+		c.allowed("curl --remote-name-all "+strings.Join(urls[:100], " "), "coder", "/tmp")
+		c.blocked("wget -r 'https://h/"+strings.Repeat("a/", 20000)+"f'", "coder", "/tmp")
+		c.allowed("wget -r 'https://h/"+strings.Repeat("a/", 20)+"f'", "coder", "/tmp")
+		// (4) the size is checked before a group is split, and a failed expansion is paid
+		b := newExpandBudget()
+		if _, ok := braceExpandIn("/tmp/{"+strings.Repeat(",", 1<<20)+"}", &b); ok || b.n != 0 || b.bytes != 0 {
+			t.Errorf("braceExpandIn: a group over the limit: %v, %d/%d left", ok, b.n, b.bytes)
+		}
+		b = newExpandBudget()
+		if _, ok := urlFileNames("curl", "https://h/"+group(curlGlobMax+1, "b")+"/a.tgz", false, &b); !ok || b.bytes == expandBytes {
+			t.Errorf("urlFileNames: a failed expansion is free: %v, %d", ok, b.bytes)
+		}
 	})
 
 	t.Run("largest allowed", func(t *testing.T) {
