@@ -37,7 +37,8 @@ Proposed:
 
 1. **Boundary (Linux, local and remote).** Each task session, judge session, proof, Stop-hook gate command and CI job
    runs in its own user, mount, process, IPC and network namespaces started by `bwrap`, in a cgroup with memory,
-   process and CPU limits. Nothing of the host is visible unless the launch policy mounts it.
+   process and CPU limits. The gate, proofs and CI jobs run as broker verbs in a second sandbox without network or
+   credentials (see "Gate sandbox"). Nothing of the host is visible unless the launch policy mounts it.
 2. **One launch policy.** All paths, including resume and remote placement, build the same typed policy and go through
    one executor. The effective backend and policy are recorded per attempt.
 3. **Fail closed.** Where isolation is required and the backend or a limit is not available, the run does not start.
@@ -50,24 +51,178 @@ Proposed:
 7. **A dedicated worker account** (not in `sudo` or `docker`) is an optional interim control and extra layer. It is
    not the target and is never reported as isolation.
 
+### Run data and usage
+
+Each run gets its own Claude configuration directory, outside the run's writable area on the host side of the boundary
+and mounted into the run only for that run. It holds the run's transcript, trust state and login material for that run.
+Per-run data (transcript, logs, usage record) is kept by the runner after the run, compressed and never deleted by
+cleanup, as transcripts are today.
+
+- **Transcripts are untrusted input.** A session can write its own transcript, so the runner parses it defensively
+  (size limits, no execution, no path taken from it) and never lets it decide a boundary, a limit or a credential.
+- **Spend and usage come from a host-side source.** Today spend is summed from transcripts and the plan usage reading is
+  a file the status line writes, both in the account's home. Required: the model API traffic that already passes the
+  host-side proxy is counted there (requests, token counts reported in responses) and stored in the run record. The
+  transcript sum stays as a cross-check, not as the cap input.
+- **When the host-side source is missing** (proxy down, no count for a run) the run is treated as "usage unknown", the
+  same hold the runner already uses for a missing plan reading: no new dispatch for that project, a running session is
+  not killed on a guess, and the console says why. Spend caps are never evaluated from a transcript alone under required
+  isolation.
+- **Finding the run's data.** Stop detection, resume, spend and cleanup (`caps.go`, `background.go`, `boss.go`,
+  `clean.go`) read the per-run directory through one lookup that the runner owns; none keeps assuming the account home.
+  Stop detection must not rely on the last write time of a file the session can write.
+
+### GitHub access
+
+| | A. GitHub on the network allowlist | B. Broker verbs for fetch and PR reads | C. Auth proxy with a worker token |
+|---|---|---|---|
+| What a run can do | Anything the token and the allowed host permit, from any code in the run | Only the listed verbs for its own project, task and branch | The proxy adds the token to requests that match a rule; the run never holds it |
+| Leak risk | Data can leave through the allowed host; a token in the run can be copied | Output of a verb is data the run chose to ask for; no token inside | No token inside, but the rule set is broad: every allowed request shape is open |
+| Cost | Least code | A fixed verb list to write and keep (fetch of the task base, PR and check reads, comments read) | A request-rewriting proxy, a rule language and a worker token to rotate |
+| Fits | Not the goal | Same mechanism as push and PR creation | Heavier, and still allows a leak through an allowed request |
+
+**Recommendation: B, broker verbs.** It reuses the broker that already has to exist for push and PR creation, keeps every
+GitHub credential on the host and gives a fixed list that tests can assert. The cost is that each new read a session
+needs is a new verb, so a tool that wants arbitrary GitHub access fails until a verb is added; `git fetch` of the
+project's own repository is the first verb. GitHub is then not on the session allowlist. C stays as the fallback if the
+verb list grows past a handful.
+
+### Commit import
+
+A run's commits reach GitHub only through the broker, in four steps:
+
+1. The run asks for an import of a named branch. The broker reads the objects from the run's clone as data: it does not
+   run the clone's hooks or config, and it does not trust refs or the object database there.
+2. The broker fetches the commits into its own repository on the host, which no run can write.
+3. The broker checks them there: the branch belongs to the task, the base is the recorded base, size and file-mode
+   limits hold, paths stay inside the repository, no submodule or symlink escape, and protected paths (such as the
+   workflow and guard files) are only changed where a field of the task record allows it. The field is set by the
+   planner or owner on the host side, and the broker reads it from there; a run cannot write it.
+4. Only then the broker pushes from its own repository, with its own credential, and records the pushed commit for the
+   attempt.
+
+The judge and the gate read the broker's checked copy, not the run's clone. A failed check is returned to the run as a
+reason and nothing is pushed.
+
+### Launch paths
+
+The audit's table of launch paths at HEAD ([Launch paths at HEAD](../sandbox-s0-audit.md#launch-paths-at-head)) is the
+list this decision covers. Whether each goes through the one executor:
+
+| Path | Through the executor |
+|---|---|
+| Task session, judge session | Yes |
+| Planner and boss sessions | Decide in S1; they keep shell tools, so the default is yes with a profile of their own |
+| Gate (Stop hook), proof dry run, project gate, base-commit re-runs | Yes (the gate runs as the next section says) |
+| Main CI, run CI, review stage, and every other queued job (all start in the local-job launcher) | Yes, at the local-job launcher |
+| Remote placement and every fallback target | Yes, on the machine that runs it |
+| Resume | Yes, with the policy of the first attempt as a floor |
+| Release task | Decide. It needs credentials by design, so it cannot take a no-credential profile; until decided it is listed as outside and shown as unsandboxed |
+| Self-update build | No. Runner code on the base branch; named so the exclusion is visible |
+
+Other launches in the audit parse text or read the process table and run no task code.
+
+**Required test.** A test walks the source of the runner (the packages that start processes) and fails when a process
+launch is not in the executor and not in a small allowlist file that names each exemption with a reason. A second test
+launches each path under required isolation with a deliberately unavailable backend and fails if any of them starts.
+A new launch added without the executor, or an allowlist entry without a reason, fails the build.
+
+### Gate sandbox
+
+The gate is a broker verb, not a command the run executes itself. A run asks the broker to gate its checked commit; the
+broker starts the gate in a second sandbox that has no network and no credentials, a read-only checkout of the checked
+commit, a writable scratch area and the same limits and cgroup rules. Provisioning (dependency fetch) is a separate
+earlier phase with registry access only. The gate's result is written by the broker. This covers the Stop-hook gate, the
+proof re-runs, the base-commit re-runs and the CI job, on the coordinator and on a clone-mode machine. The remote gate
+over ssh keeps its transport outside and runs the tests inside the backend on the gate host.
+
+### Spike before S1
+
+A throwaway spike, not merged, answers the unknowns before S1 starts. It is run on one disposable host with `go`
+tooling and the real multiplexer. Go only if every line passes. Any no-go stops the plan and goes back to the owner with the numbers, with a proposed
+redesign, an accepted cost or an abandoned step.
+
+| Check | Go | No-go |
+|---|---|---|
+| Claude under `bwrap` inside the multiplexer: start, type, cancel, terminal output visible | Yes | Any of them fails |
+| Worker token: session logs in and works with only the worker token; child processes cannot read it from the environment or files | Yes, and no child sees it | The session needs the owner's profile, or children see the token |
+| Proxy: model API reachable only through the proxy; a request to any other host fails | 0 requests succeed to a host not on the list | 1 or more |
+| Proxy with the Claude client: streaming responses work and a 10 minute session does not drop | Yes | A drop or buffering that stalls output |
+| Resume: a session restarted with its per-run config resumes with its transcript | Yes | New session or lost history |
+| cgroups: memory and process limits set by a non-root user; whole-group kill removes every process | Yes, 0 survivors in 10 runs | 1 or more survivors, or limits need root |
+| Cold-cache time: first `go test` of the audit project in a fresh run with a read-only warm cache | At most 2 times the host time | More than 2 times |
+| Start overhead of the sandbox itself | At most 100 ms | More |
+| Host restrictions on unprivileged namespaces | Allowed, or the probe refuses clearly | Silent failure |
+
+
+### iOS and Xcode on Macs
+
+In plain words: Xcode runs only on a Mac, and this decision gives no native Mac boundary. So an iOS or Xcode build
+cannot run inside the boundary at all. What happens:
+
+- **Runs on a Linux worker:** planning, code reading, Linux-buildable code and the gate for anything that builds there.
+- **Refused under required isolation:** every step that needs Xcode, the simulator or signing, on the project that
+  requires isolation. The run says so and is held; nothing is moved to the Mac silently.
+- **Stays unsandboxed, explicitly:** a Mac-only install, and the release task (`release_cmd`, with signing and upload
+  credentials) run on the Mac account as today, marked unsandboxed in the console and the record. They are not reported
+  as isolated.
+- **Later option:** a Linux VM on the Mac does not help with Xcode; a Mac VM would be a separate decision.
+
+### Rollback and disk
+
+**Rollback.** The owner switches a project (or a machine) from required to off through a new setting stored in the run
+record; the existing `test_sandbox` setting is not reused. Required jobs that have not started are held, not run on the
+host. Running jobs finish or are cancelled by the whole-group kill. The switch and the time are in the audit trail.
+
+**Resume after a rollback.** A run has a recorded policy per attempt. A resume never runs with less isolation than its
+first attempt unless the owner's setting is off at that moment; the new attempt then records "off" and the reason. A run
+started under isolation that is rolled back resumes from its per-run directory and the checked commits in the broker's
+repository; a run that was off is not upgraded in place; it restarts under the policy.
+
+**Disk.** The backend does not bound disk on the audit host, so limits are the runner's. Per run: a writable area with a
+size cap (starting value 10 GiB for clone, scratch and cache together) checked by the runner during the run and at
+stop; past the cap the run is stopped with a limit-hit reason. In total: a cap for all run areas (starting value 50
+percent of the volume, never leaving less than 20 GiB free); dispatch holds when it is reached and cleanup runs first.
+The warm cache is read-only and shared, so it is not counted per run.
+
+### Steps
+
+The steps below supersede the grouping of the audit's S1 to S7 graph where they differ and add rows it lacks (gate
+sandbox, commit import, host-side usage, disk caps, the spike). Each PR in the graph is placed in the step named here.
+None is approved. The first sandbox step is S3.
+
+| Step | What it builds | Also in the step |
+|---|---|---|
+| S1 | Typed policy, one executor, attempt record, "required" refusal | The launch-path tests from "Launch paths"; policy states clone mode (local clone, or the machine's own clone in clone-mode runs) |
+| S2 | Clone as data, broker (push, PR, commit import, GitHub read verbs), worker token, egress proxy, host-side usage | Canaries for the broker (a forged request, another run's socket) and for the proxy (a denied host, a leak through the allowed API) |
+| S3 | `bwrap` backend and mount sets; cgroup limits | Warm cache mounted read-only; memory policy (per-run limit and the out-of-memory result); `bwrap` root-owned and not writable by the account; whole-group kill on stop; canaries for filesystem, process and network boundaries; the gate sandbox |
+| S4 | Evidence outside the boundary, console, redaction | Canary that a run cannot alter its own evidence or usage |
+| S5 | Cleanup, ownership, orphans | Canary: no orphan or mount after kill and restart |
+| S6 | Capabilities per machine, remote and clone mode, Mac routing | Canary on a clone-mode machine; the iOS refusal |
+| S7 | End-to-end canary, measurement, opt-in and rollback, documents | The disk limits and rollback are exercised |
+
 ### Open owner decisions
 
-| Decision | Recommendation | Other choices and why not |
-|---|---|---|
-| Backend | B1: `bwrap` namespaces with cgroup v2. Prefer the distribution's `bwrap` package on each machine | Rootless containers if image-based toolchains become a need. VMs if the factory starts running code from untrusted outside contributors, or the shared kernel is not acceptable |
-| macOS route | No native backend. Required work goes to an isolated Linux worker or is refused; a Mac-only install runs explicitly unsandboxed | Wiring `go/internal/macbox` (Seatbelt) rests on a deprecated mechanism and is unfinished. A Linux VM on the Mac is the later option, running this same backend inside |
-| Credential delivery | Push and PR creation are done by the broker, so no GitHub write token enters a run. Where reading is needed, a per-project read-only token with an expiry. Proofs, gate commands and CI get no credentials | Mounting a token file inside is simpler, but any code in the run can copy it |
-| Claude auth inside the boundary | A separate long-lived token that the owner creates for workers (`claude setup-token`), given only to session launches, never a copy of the owner's profile. S2 has to verify this works and whether child processes see the token | An auth-adding proxy would keep the token outside; it is unverified with subscription login. Mounting the owner's `~/.claude` is rejected |
-| Remote gate over ssh (`ci/remote_gate.sh`, ssh mode) | The shipping step runs outside the boundary and the gate host runs the tests inside this backend. For a clone-mode run that step, and so the ssh key, is on the session machine. Until that exists, required isolation refuses a project that uses it | Giving the gate command the network and the ssh key puts both within reach of code from the run |
-| Network policy | Deny by default. Sessions: the model API, plus GitHub read for the project. Provisioning phase: package registries. Proofs, gate commands and CI: no network. Denials are logged | Open egress with logging keeps exfiltration trivial. A host allowlist alone does not prevent leaking through an allowed host, so it is not described as doing so |
+| Question | Options | Recommendation | Blocks |
+|---|---|---|---|
+| Which backend? | `bwrap` namespaces with cgroup v2; rootless containers; VMs | `bwrap`, using the distribution package. Containers if image toolchains are needed; VMs if outside contributors' code runs here | S3 (and so everything after) |
+| What happens on macOS? | Required work goes to a Linux worker or is refused; or wire Seatbelt; or a Linux VM later | Route or refuse, and say so; Seatbelt is deprecated and unfinished | S6 |
+| How do runs reach GitHub? | A. allowlist; B. broker verbs; C. auth proxy | B | S2 broker design |
+| How do sessions authenticate to Claude? | Worker token from the owner; auth-adding proxy; mount the owner's profile | Worker token; never the owner's profile. The spike must show it works | S2 token step, S3 sessions |
+| What about the planner, boss and release task? | Inside with their own profile; outside and marked | Planner and boss inside; release task outside and marked until the owner decides | S1 launch coverage |
+| Remote gate over ssh under required isolation? | Ship step outside and tests inside; or refuse such projects | Ship step outside, tests inside; refuse until built | S6 remote gate |
+| What network policy? | Deny by default with per-role allowlists; or open egress with logging | Deny by default; no network for proofs, gate and CI | S2 proxy |
+| What are the disk limits? | The starting values above; or other numbers | The starting values, tuned at S7 | S5 and S7 |
+| How is credential delivery done? | Broker does push, PR and reads, no GitHub write token in a run; or a token file inside | Broker; no GitHub token in a run, proofs, gate or CI | S2 |
+| Who accepts the cost? | Accept at the S7 canary; or set a limit now | At S7 with measured numbers | S7 opt-in |
 
 ## Consequences
 
 - Credentials, the factory database, other repositories and host control sockets are no longer reachable from a run,
   once S1 to S3 are built. Until then nothing changes, and SECURITY.md stays correct as written.
-- Code in a session can still use whatever the session is given: its Claude token and the allowed destinations. A
+- Code in a session can still use whatever the session is given: its Claude token and the allowed destinations (the model API; GitHub is reached through the broker, not the allowlist). A
   kernel vulnerability crosses the boundary. Both stay documented limits.
-- Disk use is not bounded by this backend on the audit host. It is reported as unsupported, not claimed.
+- Disk use is not bounded by this backend on the audit host. The runner's per-run and total caps ("Rollback and disk") do that, and the backend is not claimed to.
 - The broker and the proxy are new trusted components and the main new code. Hooks, `hivemill` calls from sessions,
   git access and caches all change behaviour.
 - Linux hosts must allow unprivileged user namespaces. Some distributions restrict them; the probe refuses there.
