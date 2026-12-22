@@ -3,6 +3,7 @@ package guard
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -1023,21 +1024,82 @@ func (a *Analyzer) gitRunners(rest []string, depth int) error {
 var filterBranchCmds = set("--setup", "--env-filter", "--tree-filter", "--index-filter", "--parent-filter",
 	"--msg-filter", "--commit-filter", "--tag-name-filter")
 
-// filterBranchState matches, as a word, a shell builtin or git-sh-setup helper that changes what later filters run.
-var filterBranchState = regexp.MustCompile(`(^|[^A-Za-z0-9_.-])(cd|pushd|popd|alias|unalias|git_editor|git_pager|` +
-	`GIT_EDITOR|GIT_PAGER|GIT_SEQUENCE_EDITOR|filter_[A-Za-z0-9_]*|tempdir|workdir|orig_dir|for|read|getopts|select)` +
-	`([^A-Za-z0-9_.-]|$)`)
+// filterBranchStdin lists the filters that the script feeds commit data on stdin, and --setup, which reads the
+// caller's stdin.
+var filterBranchStdin = set("--setup", "--msg-filter", "--commit-filter", "--parent-filter", "--tag-name-filter")
 
-// filterBranchAssign matches an assignment to a lower-case shell variable, the kind the script keeps its own state in.
-var filterBranchAssign = regexp.MustCompile(`(^|[\s;&|(){}])[a-z_][a-z0-9_]*\+?=`)
+// filterBranchState lists the commands that change the shell all later filters run in: an alias renames a command,
+// git-sh-setup's helpers eval a variable.
+var filterBranchState = set("alias", "unalias", "git_editor", "git_pager")
 
-// filterBranchStdinRun matches, as a word, an interpreter or stdin path that could run the data on stdin as code.
-var filterBranchStdinRun = regexp.MustCompile(`(^|[^A-Za-z0-9_.-])(sh|bash|dash|zsh|ksh|mksh|yash|ash|fish|csh|tcsh|` +
-	`busybox|python[0-9.]*|perl[0-9.]*|ruby|node|nodejs|deno|bun|php|lua|tclsh|wish|osascript|pwsh|xargs|parallel|` +
-	`source|\.|stdin|fd/0)([^A-Za-z0-9_.-]|$)`)
-
-// filterBranchStdin lists the filters that the script feeds commit data on stdin.
-var filterBranchStdin = set("--msg-filter", "--commit-filter", "--parent-filter", "--tag-name-filter")
+// filterBranchShell checks the parsed commands of one filter for what would carry into the filters the script runs
+// after it in the same shell, and, in a filter that reads stdin, for an interpreter that would run that input.
+func filterBranchShell(name, val string) error {
+	refuse := func(what, why string) error {
+		return blockf("git filter-branch " + name + " " + pyRepr(val) + ": " + what + why)
+	}
+	lower := func(w string) bool { // the script keeps its own state in lower-case variables
+		n, _, _ := strings.Cut(w, "=")
+		n = strings.TrimSuffix(n, "+")
+		return n != "" && (n[0] == '_' || n[0] >= 'a' && n[0] <= 'z') && IsAssign(n+"=")
+	}
+	const setsVar = " sets a lower-case shell variable, which can replace a filter the script runs later; " +
+		"use an upper-case name"
+	for _, seg := range Segments(val) {
+		words := r2SegmentWords(RuneSlice(val, seg.Start, seg.End))
+		for len(words) > 0 && (IsAssign(words[0]) || in(Reserved, words[0]) && words[0] != "for" && words[0] != "select" ||
+			words[0] == "command" || words[0] == "builtin" || words[0] == "exec" || words[0] == "eval" || words[0] == "env") {
+			if IsAssign(words[0]) && lower(words[0]) {
+				return refuse(words[0], setsVar)
+			}
+			if n, _, _ := strings.Cut(words[0], "="); IsAssign(words[0]) && (n == "GIT_EDITOR" || n == "GIT_PAGER") {
+				return refuse(n, " is evaluated by the helpers in the script's shell; write the command out")
+			}
+			words = words[1:]
+		}
+		if len(words) == 0 {
+			continue
+		}
+		cmd, rest := words[0], words[1:]
+		var targets []string
+		switch {
+		case cmd == "for" || cmd == "select":
+			targets = rest[:min(1, len(rest))]
+		case cmd == "read":
+			for _, w := range rest {
+				if !strings.HasPrefix(w, "-") {
+					targets = append(targets, w)
+				}
+			}
+		case cmd == "getopts" && len(rest) > 1:
+			targets = rest[1:2]
+		case in(Declarers, cmd) || cmd == "unset":
+			targets = rest
+		}
+		for _, w := range targets {
+			if lower(w) {
+				return refuse(cmd+" "+w, setsVar)
+			}
+		}
+		if in(filterBranchState, cmd) {
+			return refuse(cmd, " in a filter changes the shell the later filters run in; write the command out")
+		}
+		if !in(filterBranchStdin, name) {
+			continue
+		}
+		base := filepath.Base(cmd)
+		if in(Shells, base) || pythonName(base) || inlineInterpFamily(base) != "" || interpOpts[base].code != nil ||
+			base == "xargs" || base == "parallel" || base == "busybox" || cmd == "." || cmd == "source" {
+			return refuse(cmd, " could run the data the filter reads on stdin; use a command that only edits text")
+		}
+		for _, w := range rest {
+			if w == "/dev/stdin" || w == "/dev/fd/0" || w == "/proc/self/fd/0" {
+				return refuse(cmd+" "+w, " could run the data the filter reads on stdin; use a command that only edits text")
+			}
+		}
+	}
+	return nil
+}
 
 // filterBranchOrder is the order in which git-filter-branch.sh runs its filters.
 var filterBranchOrder = []string{"--setup", "--env-filter", "--tree-filter", "--index-filter", "--parent-filter",
@@ -1078,46 +1140,36 @@ scan:
 			return blockf("git filter-branch " + name + " " + pyRepr(val) + ": the value is dynamic and could become a " +
 				"filter that runs a command; write it literally")
 		}
-		// The script deletes and refills its temporary directory: it must not be a protected tree.
-		if name == "-d" && a.protHit(val, true, a.ccwd, a.ccwdKnown) {
-			return blockf("git filter-branch -d " + pyRepr(val) + ": the script deletes its temporary directory, " +
-				"which is a protected tree here")
-		}
 		if !isCmd {
 			continue
 		}
 		if val == "" {
 			return a.gitInner("git filter-branch "+name, nil, depth, false)
 		}
-		// The filters run through eval in one sh, so an alias or a cd in one carries into the later filters and
-		// commits, and git-sh-setup's eval helpers are defined there. Quotes are removed before the names are matched.
-		bare := strings.NewReplacer("\\\n", "", "'", "", "\"", "", "\\", "").Replace(val)
-		if m := filterBranchAssign.FindString(bare); m != "" {
-			return blockf("git filter-branch " + name + " " + pyRepr(val) + ": " + strings.TrimSpace(m) + " sets a " +
-				"shell variable, which can replace a filter the script runs later; use an upper-case name")
-		}
-		if m := filterBranchState.FindString(bare); m != "" {
-			return blockf("git filter-branch " + name + " " + pyRepr(val) + ": " + strings.Trim(m, " \t\n;&|()") +
-				" in a filter changes the shell the later filters run in; write the command out")
-		}
-		// These filters read the commit data on stdin, so a shell that reads its stdin would run that data.
-		if m := filterBranchStdinRun.FindString(bare); m != "" && in(filterBranchStdin, name) {
-			return blockf("git filter-branch " + name + " " + pyRepr(val) + ": " + strings.Trim(m, " \t\n;&|(){}") +
-				" could run the commit data the filter reads on stdin; use a command that only edits text")
+		if err := filterBranchShell(name, val); err != nil {
+			return err
 		}
 		if err := a.filterBranchInner(name, val, depth); err != nil {
 			return err
 		}
 		filters[name] = val
 	}
-	// The script evals the filters one after another in one shell, so a cd in one carries into the next: they are
-	// checked as one script in the order the script runs them. They run in its temporary directory, not here, so
-	// relative paths are not resolved.
-	var parts []string
-	for _, name := range filterBranchOrder {
+	// The script evals the filters one after another in one shell, so a cd in one carries into the next filter and
+	// into the next commit: they are checked as one script in the order the script runs them, with the per-commit
+	// filters twice. They run in its temporary directory, not here, so relative paths are not resolved.
+	var loop []string
+	for _, name := range filterBranchOrder[1 : len(filterBranchOrder)-1] {
 		if v, ok := filters[name]; ok {
-			parts = append(parts, v)
+			loop = append(loop, v)
 		}
+	}
+	var parts []string
+	if v, ok := filters["--setup"]; ok {
+		parts = append(parts, v)
+	}
+	parts = append(append(parts, loop...), loop...)
+	if v, ok := filters["--tag-name-filter"]; ok {
+		parts = append(parts, v)
 	}
 	if len(parts) == 0 {
 		return nil
@@ -1127,10 +1179,15 @@ scan:
 
 // filterBranchInner checks one filter script as an inner command run in the script's temporary directory.
 func (a *Analyzer) filterBranchInner(name, script string, depth int) error {
+	// The filters run in the script's shell, not the caller's: nothing they set or cd into is kept here.
 	ccwd, known, unres, gcwd, gdyn := a.ccwd, a.ccwdKnown, a.cwdUnres, a.gcwd, a.gdyn
+	vars := make(map[string]string, len(a.vars))
+	for k, v := range a.vars {
+		vars[k] = v
+	}
 	a.ccwdKnown, a.cwdUnres = false, true
 	err := a.gitInner("git filter-branch "+name, []string{script}, depth, false)
-	a.ccwd, a.ccwdKnown, a.cwdUnres, a.gcwd, a.gdyn = ccwd, known, unres, gcwd, gdyn
+	a.ccwd, a.ccwdKnown, a.cwdUnres, a.gcwd, a.gdyn, a.vars = ccwd, known, unres, gcwd, gdyn, vars
 	return err
 }
 

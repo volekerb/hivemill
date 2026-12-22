@@ -991,7 +991,15 @@ func TestGitRunnersFiltersAndDiffOptions(t *testing.T) {
 		`git filter-branch -f --env-filter 'x=1' HEAD`,
 		`git filter-branch -f --msg-filter sh HEAD`,
 		`git filter-branch -f --commit-filter 'bash -s' HEAD`,
-		`git filter-branch -f -d ` + f.home + `/roles --msg-filter cat HEAD`,
+		`D=` + f.home + `/roles; git filter-branch --env-filter 'D=/tmp/x' HEAD; rm -rf $D`,
+		`git filter-branch -f --msg-filter python3.11 HEAD`,
+		`git filter-branch -f --msg-filter perl5.36 HEAD`,
+		`git filter-branch -f --msg-filter nodejs18 HEAD`,
+		`git filter-branch -f --msg-filter 'jruby -e 1' HEAD`,
+		`git filter-branch -f --commit-filter 'busybox sh' HEAD`,
+		`git filter-branch -f --setup sh HEAD`,
+		`git filter-branch -f --setup 'command alias c=git' --msg-filter 'c push origin main' HEAD`,
+		`git filter-branch -f --setup 'eval alias c=git' --msg-filter 'c push origin main' HEAD`,
 		`git filter-branch -f --msg-filter 'tr a b; . /dev/stdin' HEAD`,
 		`git filter-branch --index-filter 'git rm --cached --ignore-unmatch *.log' HEAD`,
 		`git --attr-source HEAD filter-branch --tree-filter '` + push + `' HEAD`,
@@ -1012,6 +1020,11 @@ func TestGitRunnersFiltersAndDiffOptions(t *testing.T) {
 		"git rebase --onto main -x ./x.sh HEAD~1",
 		"git filter-branch --index-filter 'git rm --cached --ignore-unmatch secret.log' HEAD",
 		`git rebase -x 'go test ./... -run "Test*"' HEAD~1`,
+		"git filter-branch -f --tree-filter 'cd docs && rm -f x.tmp' HEAD",
+		"git filter-branch -f --setup 'cd sub' --msg-filter cat HEAD",
+		"git filter-branch -f --tree-filter 'cd docs' HEAD",
+		"git filter-branch -f --msg-filter 'sed s/alias/x/' HEAD",
+		"git filter-branch -f --env-filter 'echo git_pager' HEAD",
 	} {
 		f.allowed(t, cmd, f.wt, "coder")
 	}
