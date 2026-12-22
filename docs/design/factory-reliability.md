@@ -239,7 +239,20 @@ Stop new paid actions on unknown usage or overrun. Request a safe stop only for 
 
 Open one issue for each change larger than a small fix, reusing existing issues. Use one task and branch per PR. Start with a failing regression, show the fix, then run the nearest entry point with both an allowed and a refused case. Use synthetic fixtures in the repository. Keep real transcripts, user paths, hostnames and job files private.
 
-The first four proposed tests are `TestClaudeAuthAdmission`, `TestQuotaWindowRegression`, `TestNotRunInlineCounts` and `TestCIStartUnknownNotRelaunched`. Run the new test by name on its own branch and verify that it actually ran. The following existing tests form the shared smoke suite. Run from the repository root with the repository's Go toolchain and current `origin/main`.
+Run the four regression tests for changes 01–04 from the repository root.
+
+~~~sh
+cd go && go test -count=1 -v ./internal/hm -run '^Test(ClaudeAuthAdmission|QuotaWindowRegression|NotRunInlineCounts|CIStartUnknownNotRelaunched)$'
+~~~
+
+Look for exit code 0 and four top-level `--- PASS:` lines, one for each test below. A missing name, a skipped test or a run with no matching tests leaves the check incomplete.
+
+* `TestClaudeAuthAdmission` checks that a failed or unreadable Claude login check prevents both launch and prompt delivery.
+* `TestQuotaWindowRegression` checks that a lower reading in the same quota window cannot release a hold, even after a restart. The runner can only act on samples it has seen. A dispatch hold does not stop a turn already in progress.
+* `TestNotRunInlineCounts` checks that inline Node test counts with skips do not send work back to the coder when the same command passed on the current head. Missing, stale or failed proof still blocks.
+* `TestCIStartUnknownNotRelaunched` checks that a checkout or head verification timeout leaves the job in preparation. If the launcher may have started CI but its receipt is missing, later passes and restarts must not launch it again. An operator still has to reconcile the job.
+
+Return to the repository root before running the shared smoke suite below. Use the repository's Go toolchain and a current `origin/main`.
 
 ~~~sh
 cd go
